@@ -1907,7 +1907,8 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 				break;
 		}
 
-		$res = $document->create($user);
+		// A flow imported again (Document::reimport()) is written onto its record, never beside it
+		$res = $this->storeProcessedDocument($document);
 		if ($res < 0) {
 			//print_r($document->errors);
 			return array('res' => -1, 'message' => "Failed to store flow data for flowId: " . $flowId . ". Errors: " . implode(", ", $document->errors));

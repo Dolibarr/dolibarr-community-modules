@@ -47,6 +47,10 @@ CREATE TABLE llx_einvoicing_document(
 	cdar_reason_desc varchar(255), 
 	cdar_reason_detail text,
 	response_for_debug text,				-- To store response if debug is on
-	xml_data mediumtext DEFAULT NULL		-- Full XML invoice data (without PDF)
+	xml_data mediumtext DEFAULT NULL,		-- Full XML invoice data (without PDF)
+	processing_status varchar(16) DEFAULT NULL,	-- received, docs_pending, processing, imported, error
+	processing_message text DEFAULT NULL,		-- Last readable message of the processing (business error, action to do)
+	nb_attempts integer DEFAULT 0,				-- Number of processing attempts
+	date_lastattempt datetime DEFAULT NULL		-- Date of the last processing attempt
 	-- END MODULEBUILDER FIELDS
 ) ENGINE=innodb;

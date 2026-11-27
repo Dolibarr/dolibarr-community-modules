@@ -1892,7 +1892,9 @@ class SuperPDPProvider extends AbstractPDPProvider
 		$syncedFlows = 0;
 		$postponedFlows = 0;	// Flows left unread on purpose, retried on the next run (see 'postponeflow')
 		$pendingQueued = 0;		// Flows recorded in the manual-action queue instead of aborting the whole run
-		$newProcessedFlows = 0;	// New flows processed during this run (synced or skipped), compared to $maxToProcess
+		$collectedFlows = 0;	// Flows recorded in the reception journal by this run, compared to $maxToProcess
+		$failedFlows = 0;		// Flows that failed while the run went on (EINVOICING_RECEPTION_CONTINUE_ON_ERROR)
+		$waitingFlows = 0;		// Flows left for the next run because a flow they may depend on failed
 		$call_id = null;
 		$i = 0;
 		$flow = null;
@@ -1948,52 +1950,38 @@ class SuperPDPProvider extends AbstractPDPProvider
 				return $cmp;
 			});
 
-			// Clean already processed flows from the list
-			$alreadyProcessedFlowIds = [];
-			$flowIds = array_column($results, 'flowId');
-			$sanitizedFlowIds = array();
-			foreach ($flowIds as $flowId) {
-				$sanitizedFlowIds[] = "'" . $db->escape($flowId) . "'";
-			}
-			if (count($sanitizedFlowIds)) {
-				$sql = "SELECT flow_id FROM " . MAIN_DB_PREFIX . "einvoicing_document";
-				$sql .= " WHERE flow_id IN (" . implode(',', $sanitizedFlowIds) . ")";
-				$resql = $db->query($sql);
-				if ($resql) {
-					while ($obj = $db->fetch_object($resql)) {
-						$alreadyProcessedFlowIds[$obj->flow_id] = $obj->flow_id;
-					}
-				} else {
-					$errormessage = "Failed to retrieve from database the list of flows already processed. ".$this->db->lasterror();
-					$this->errors[] = $errormessage;
+			// Collect every flow of the batch into the reception journal, with its documents. Nothing here
+			// depends on the business data of a flow, so no flow is left behind because another one cannot be
+			// imported: the processing below reads the journal, not this list.
+			$i = 0;
+			foreach ($results as $flow) {
+				$i++;
+				$resCollect = $this->collectFlow($flow, $call_id);
+				if ($resCollect['res'] < 0) {
+					$errormessage = "ERROR_COLLECTFLOW - " . dol_escape_htmltag($resCollect['message']);
 					$results_messages[] = $errormessage;
 					$error_messages[] = $errormessage;
+					$error++;
+					break;
+				}
+				if ($resCollect['res'] == 0) {
+					dol_syslog(__METHOD__ . " #" . $i . " Flow " . $flow['flowId'] . " already collected.", LOG_DEBUG, 0, "_einvoicing");
+					$alreadyExist++;
+					continue;
+				}
+				$collectedFlows++;
 
-					dol_syslog(__METHOD__ . " Failed to retrieve flows already processed among the list of flows received. ".$this->db->lasterror(), LOG_DEBUG, 0, "_einvoicing");
-					return array('res' => 0, 'messages' => $results_messages, 'errors' => $error_messages);
+				// The ceiling counts flows, not batches. The cursor of the next run starts from the last flow
+				// collected, so the flows left behind are collected then.
+				if ($maxToProcess > 0 && $collectedFlows >= $maxToProcess) {
+					break;
 				}
 			}
-
-			// Process the flows of the batch, in order
-			$processing = $this->processFlows($results, $alreadyProcessedFlowIds, $call_id, ($maxToProcess > 0 ? $maxToProcess - $newProcessedFlows : 0));
-			$i = $processing['index'];
-			if ($processing['lastFlowId'] !== '') {
-				$flow = array('flowId' => $processing['lastFlowId']);
-			}
-			$error += $processing['error'];
-			$alreadyExist += $processing['skipped'];
-			$syncedFlows += $processing['synced'];
-			$newProcessedFlows += $processing['processed'];
-			$postponedFlows += $processing['postponed'];
-			$pendingQueued += $processing['queued'];
-			$actions = array_replace($actions, $processing['actions']);
-			$results_messages = array_merge($results_messages, $processing['messages']);
-			$error_messages = array_merge($error_messages, $processing['errors']);
 
 			if ($error > 0) {
 				break;
 			}
-			if ($maxToProcess > 0 && $newProcessedFlows >= $maxToProcess) {
+			if ($maxToProcess > 0 && $collectedFlows >= $maxToProcess) {
 				break;
 			}
 			if (count($results) < $effectiveLimit) {		// Short batch: the window is exhausted
@@ -2028,6 +2016,26 @@ class SuperPDPProvider extends AbstractPDPProvider
 		}
 
 
+		// Then process, from the journal, the flows waiting for it: the ones just collected and the ones an
+		// earlier run could not finish.
+		if ($error == 0) {
+			$this->collectPendingFlowDocuments();
+			$processing = $this->processCollectedFlows($call_id, $maxToProcess);
+			$error += $processing['error'];
+			$syncedFlows = $processing['synced'];
+			$postponedFlows = $processing['postponed'];
+			$pendingQueued = $processing['queued'];
+			$failedFlows = $processing['failed'];
+			$waitingFlows = $processing['waiting'];
+			$actions = $processing['actions'];
+			$results_messages = array_merge($results_messages, $processing['messages']);
+			$error_messages = array_merge($error_messages, $processing['errors']);
+			if ($processing['lastFlowId'] !== '') {
+				$flow = array('flowId' => $processing['lastFlowId']);
+				$i = $processing['index'];
+			}
+		}
+
 		$globalres = ($error > 0 ? -1 : 1);
 
 		$globalresultmessage = ($globalres == 1) ? $langs->trans("SyncCompletedSuccessfuly") . ($batchlimit > 0 ? ' <span class="opacitylow">(' . $langs->trans("maxNumberToProcess") . ': ' . $batchlimit . ")</span>" : "") : ($langs->transnoentitiesnoconv("SyncAborted", (string) $i, (string) $limit, dol_escape_htmltag((string) ($flow['flowId'] ?? 'N/A'))));
@@ -2042,7 +2050,11 @@ class SuperPDPProvider extends AbstractPDPProvider
 				$messages[] = $langs->trans("TotalToSync") . ": <b>" . $totalFlows . "</b>";
 			}
 		}
-		$messages[] = $langs->trans("TotalSkippedSync") . ": <b>" . $alreadyExist . "</b> - " . $langs->trans("TotalNewSync") . ": <b>" . $syncedFlows . "</b>";
+		$messages[] = $langs->trans("TotalCollectedSync") . ": <b>" . $collectedFlows . "</b> - " . $langs->trans("TotalSkippedSync") . ": <b>" . $alreadyExist . "</b> - " . $langs->trans("TotalNewSync") . ": <b>" . $syncedFlows . "</b>";
+		if ($failedFlows > 0 || $waitingFlows > 0) {
+			// Only with EINVOICING_RECEPTION_CONTINUE_ON_ERROR: the run went on, those flows wait in the journal.
+			$messages[] = $langs->trans("TotalFailedSync") . ": <b>" . $failedFlows . "</b> - " . $langs->trans("TotalWaitingSync") . ": <b>" . $waitingFlows . "</b>";
+		}
 		if ($postponedFlows > 0) {
 			// Counted apart from the skipped ones: those flows were not stored, they come back next run
 			$messages[] = $langs->trans("TotalPostponedSync") . ": <b>" . $postponedFlows . "</b>";
@@ -2132,19 +2144,8 @@ class SuperPDPProvider extends AbstractPDPProvider
 		dol_include_once('einvoicing/class/document.class.php');
 		$einvoicing = new EInvoicing($db);
 
-		// call API to get flow details
-		$flowResource = 'flows/' . $flowId;
-		$flowUrlparams = array(
-			'docType' => 'Metadata', 				// docType can be 'Metadata' (JSON), 'Original', 'Converted' or 'ReadableView'
-		);
-		$flowResource .= '?' . http_build_query($flowUrlparams);
-		$response = $this->callApi(
-			$flowResource,
-			"GET",
-			false,
-			['Accept' => 'application/octet-stream'],
-			''			// No call type, so won't be logged
-		);
+		// Flow details: the copy stored when the flow was collected, else the access point (unlogged call)
+		$response = $this->fetchFlowData($flowId, 'Metadata', '');
 
 		if ($response['status_code'] != 200) {
 			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to retrieve flow metadata for flowId: " . $flowId);
@@ -2810,7 +2811,8 @@ class SuperPDPProvider extends AbstractPDPProvider
 				break;
 		}
 
-		$res = $document->create($user);
+		// Onto the record of the flow in the reception journal, written when it was collected
+		$res = $this->storeProcessedDocument($document);
 		if ($res < 0) {
 			//print_r($document->errors);
 			return array('res' => -1, 'message' => "Failed to store flow data for flowId: " . $flowId . ". Errors: " . implode(", ", $document->errors));
