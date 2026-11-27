@@ -799,6 +799,16 @@ if ($provider) {
 
 print_barre_liste($title, $page, $_SERVER["PHP_SELF"], $param, $sortfield, $sortorder, $massactionbutton, $num, $nbtotalofrecords, $object->picto, 0, $newcardbutton, '', $limit, 0, 0, 1);
 
+// Received supplier invoices waiting for a user (reception mode 'validate'): said above the list, with
+// the filter that shows them, so they are not left behind.
+if ($provider && $provider->receptionWaitsForValidation() && ($search['processing_status'] ?? '') != Document::PROCESSING_TO_VALIDATE) {
+	$nbtovalidate = Document::countFlowsToValidate($db);
+	if ($nbtovalidate > 0) {
+		print '<div class="info">'.$langs->trans("EInvoiceFlowsToValidate", $nbtovalidate);
+		print ' <a href="'.$_SERVER["PHP_SELF"].'?search_processing_status='.Document::PROCESSING_TO_VALIDATE.'">'.$langs->trans("EInvoiceShowFlowsToValidate").'</a></div>';
+	}
+}
+
 // Add code for pre mass action (confirmation or email presend form)
 $topicmail = "SendDocumentRef";
 $modelmail = "document";
@@ -1459,6 +1469,11 @@ while ($i < $imaxinloop) {
 					print img_picto($label, $picto, 'class="paddingrightonly"');
 					print $label;
 					print '</span>';
+				} elseif ($key == 'processing_status') {
+					print Document::processingStatusBadge((string) $object->processing_status, (string) $object->processing_message);
+				} elseif ($key == 'flow_id' && $object->isWaitingReceivedInvoice()) {
+					// A received invoice not imported yet opens on the screen of the flow, where it can be imported
+					print '<a href="'.dol_buildpath('/einvoicing/document_flow.php', 1).'?id='.((int) $object->id).'">'.dol_escape_htmltag((string) $object->flow_id).'</a>';
 				} elseif ($key == 'flow_type') {
 					$flowType = (string) $object->flow_type;
 					$valLabel = $val['arrayofkeyval'][$flowType] ?? ($flowType !== '' ? $langs->trans($flowType) : '');

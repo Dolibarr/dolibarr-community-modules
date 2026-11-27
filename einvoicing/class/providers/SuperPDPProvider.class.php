@@ -1792,6 +1792,16 @@ class SuperPDPProvider extends AbstractPDPProvider
 	}
 
 	/**
+	 * The synchronization collects the received flows into the reception journal before processing them.
+	 *
+	 * @return	bool
+	 */
+	public function supportsReceptionJournal()
+	{
+		return true;
+	}
+
+	/**
 	 * Synchronize flows with Access Point.
 	 *
 	 * TODO Code very similar with syncFlows of other providers
@@ -1895,6 +1905,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 		$collectedFlows = 0;	// Flows recorded in the reception journal by this run, compared to $maxToProcess
 		$failedFlows = 0;		// Flows that failed while the run went on (EINVOICING_RECEPTION_CONTINUE_ON_ERROR)
 		$waitingFlows = 0;		// Flows left for the next run because a flow they may depend on failed
+		$toValidateFlows = 0;	// Supplier invoices left for a user to import (reception mode 'validate')
 		$call_id = null;
 		$i = 0;
 		$flow = null;
@@ -2027,6 +2038,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 			$pendingQueued = $processing['queued'];
 			$failedFlows = $processing['failed'];
 			$waitingFlows = $processing['waiting'];
+			$toValidateFlows = $processing['tovalidate'];
 			$actions = $processing['actions'];
 			$results_messages = array_merge($results_messages, $processing['messages']);
 			$error_messages = array_merge($error_messages, $processing['errors']);
@@ -2054,6 +2066,11 @@ class SuperPDPProvider extends AbstractPDPProvider
 		if ($failedFlows > 0 || $waitingFlows > 0) {
 			// Only with EINVOICING_RECEPTION_CONTINUE_ON_ERROR: the run went on, those flows wait in the journal.
 			$messages[] = $langs->trans("TotalFailedSync") . ": <b>" . $failedFlows . "</b> - " . $langs->trans("TotalWaitingSync") . ": <b>" . $waitingFlows . "</b>";
+		}
+		if ($toValidateFlows > 0 || $this->receptionWaitsForValidation()) {
+			$nbToValidate = Document::countFlowsToValidate($db);
+			$messages[] = $langs->trans("TotalToValidateSync") . ": <b>" . $nbToValidate . "</b>"
+				. ($nbToValidate > 0 ? ' - <a href="' . dol_buildpath('/einvoicing/document_list.php', 1) . '?search_processing_status=' . Document::PROCESSING_TO_VALIDATE . '">' . $langs->trans("EInvoiceShowFlowsToValidate") . '</a>' : '');
 		}
 		if ($postponedFlows > 0) {
 			// Counted apart from the skipped ones: those flows were not stored, they come back next run

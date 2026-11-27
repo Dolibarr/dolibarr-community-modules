@@ -380,6 +380,111 @@ class ReceptionJournalTest extends CommonClassTest
 	}
 
 	/**
+	 * A status the vendor sent about one of its invoices, as a CDAR naming that invoice.
+	 *
+	 * @param	string	$invoiceRef		Number of the invoice of the vendor
+	 * @return	string
+	 */
+	private static function vendorStatusCdar($invoiceRef)
+	{
+		$template = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossDomainAcknowledgementAndResponse xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossDomainAcknowledgementAndResponse:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100">
+	<rsm:AcknowledgementDocument>
+		<ram:ReferenceReferencedDocument>
+			<ram:IssuerAssignedID>%s</ram:IssuerAssignedID>
+			<ram:ProcessConditionCode>212</ram:ProcessConditionCode>
+		</ram:ReferenceReferencedDocument>
+	</rsm:AcknowledgementDocument>
+</rsm:CrossDomainAcknowledgementAndResponse>
+XML;
+
+		return sprintf($template, $invoiceRef);
+	}
+
+	/**
+	 * In reception mode 'validate', a received supplier invoice waits for a user instead of being
+	 * imported, the status of the vendor about it waits for it, and the statuses about our own invoices
+	 * are processed. Imported by the user, the invoice lets its status through on the next run.
+	 *
+	 * @return	void
+	 */
+	public function testInValidateModeASupplierInvoiceWaitsForAUser()
+	{
+		global $conf;
+
+		$provider = $this->provider();
+		$invoice = $this->flow($provider, 'val_inv', 'SupplierInvoice', array(), '2026-11-25T09:00:00.000000Z');
+		$customerStatus = $this->flow($provider, 'val_clc', 'CustomerInvoiceLC', array(), '2026-11-25T10:00:00.000000Z');
+		$vendorStatus = $this->flow($provider, 'val_lc', 'SupplierInvoiceLC', array('Original' => self::vendorStatusCdar('TJ-NOT-IMPORTED-' . getmypid())), '2026-11-25T11:00:00.000000Z');
+		foreach (array($invoice, $customerStatus, $vendorStatus) as $flow) {
+			$provider->collectFlow($flow);
+		}
+		$conf->global->EINVOICING_RECEPTION_MODE = 'validate';
+
+		try {
+			$out = $provider->call('processCollectedFlows', array(null, 0));
+
+			$this->assertSame(1, $out['tovalidate']);
+			$this->assertSame(1, $out['waiting']);
+			$this->assertSame(array($customerStatus['flowId']), $provider->processed);
+			$this->assertSame(Document::PROCESSING_TO_VALIDATE, $provider->fetchJournalRecord($invoice['flowId'])->processing_status);
+			$this->assertSame(Document::PROCESSING_RECEIVED, $provider->fetchJournalRecord($vendorStatus['flowId'])->processing_status);
+
+			// A second run leaves the invoice where it is
+			$provider->call('processCollectedFlows', array(null, 0));
+			$this->assertSame(array($customerStatus['flowId']), $provider->processed);
+
+			$res = $provider->processJournalFlow((int) $provider->fetchJournalRecord($invoice['flowId'])->rowid);
+			$this->assertSame(1, $res['res'], $res['message']);
+			$this->assertSame(Document::PROCESSING_IMPORTED, $provider->fetchJournalRecord($invoice['flowId'])->processing_status);
+
+			// Already imported: nothing to do
+			$again = $provider->processJournalFlow((int) $provider->fetchJournalRecord($invoice['flowId'])->rowid);
+			$this->assertSame(0, $again['res']);
+
+			// No supplier invoice waits any more: the status is processed
+			$provider->call('processCollectedFlows', array(null, 0));
+			$this->assertSame(array($customerStatus['flowId'], $invoice['flowId'], $vendorStatus['flowId']), $provider->processed);
+		} finally {
+			unset($conf->global->EINVOICING_RECEPTION_MODE);
+		}
+	}
+
+	/**
+	 * In reception mode 'validate', an invoice whose import by a user failed keeps its error and its
+	 * message, and the synchronization does not import it again behind the back of the user.
+	 *
+	 * @return	void
+	 */
+	public function testInValidateModeAFailedImportIsNotRetriedByTheSynchronization()
+	{
+		global $conf;
+
+		$provider = $this->provider();
+		$invoice = $this->flow($provider, 'val_ko', 'SupplierInvoice');
+		$provider->collectFlow($invoice);
+		$provider->results[$invoice['flowId']] = array('res' => -1, 'message' => 'Product not found');
+		$conf->global->EINVOICING_RECEPTION_MODE = 'validate';
+
+		try {
+			$provider->call('processCollectedFlows', array(null, 0));
+			$rowid = (int) $provider->fetchJournalRecord($invoice['flowId'])->rowid;
+
+			$res = $provider->processJournalFlow($rowid);
+			$this->assertSame(-1, $res['res']);
+			$this->assertStringContainsString('Product not found', $res['message']);
+			$this->assertSame(Document::PROCESSING_ERROR, $provider->fetchJournalRecord($invoice['flowId'])->processing_status);
+
+			$provider->call('processCollectedFlows', array(null, 0));
+			$this->assertSame(array($invoice['flowId']), $provider->processed, 'imported once, by the user');
+			$this->assertSame(Document::PROCESSING_ERROR, $provider->fetchJournalRecord($invoice['flowId'])->processing_status);
+		} finally {
+			unset($conf->global->EINVOICING_RECEPTION_MODE);
+		}
+	}
+
+	/**
 	 * A record written by an older version, or by a provider that does not collect, is a processed flow.
 	 *
 	 * @return	void

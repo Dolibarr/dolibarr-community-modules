@@ -96,6 +96,7 @@ class Document extends CommonObject
 	const PROCESSING_PROCESSING = 'processing';		// Taken by a synchronization that is processing it
 	const PROCESSING_IMPORTED = 'imported';			// Processed: the invoice is imported, or the status recorded
 	const PROCESSING_ERROR = 'error';				// The last processing failed, see processing_message
+	const PROCESSING_TO_VALIDATE = 'to_validate';	// Received supplier invoice waiting for a user to import it (reception mode 'validate')
 
 	/**
 	 *  'type' field format:
@@ -177,7 +178,7 @@ class Document extends CommonObject
 		"fk_user_modif" => array("type" => "integer:User:user/class/user.class.php", "label" => "UserModif", "picto" => "user", "enabled" => "1", 'position' => 511, 'notnull' => -1, "visible" => "-2", "csslist" => "tdoverflowmax150",),
 		"response_for_debug" => array("type" => "text", "label" => "RetreivedMessage", "enabled" => "1", 'position' => 700, 'notnull' => 0, "visible" => "-1", "comment" => "Full response body (JSON) of flow"),
 		"xml_data" => array("type" => "text", "label" => "XmlData", "enabled" => "1", 'position' => 701, 'notnull' => 0, "visible" => "0", "comment" => "Document XML data (without PDF)"),
-		"processing_status" => array("type" => "varchar(16)", "label" => "EInvoiceProcessingStatus", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 160, 'notnull' => 0, "visible" => "-1", "index" => "1", "comment" => "Where the flow stands in the reception journal: received, docs_pending, processing, imported, error"),
+		"processing_status" => array("type" => "varchar(16)", "label" => "EInvoiceProcessingStatus", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 160, 'notnull' => 0, "visible" => "1", "index" => "1", "arrayofkeyval" => array('docs_pending' => 'EInvoiceProcessingDocsPending', 'received' => 'EInvoiceProcessingReceived', 'to_validate' => 'EInvoiceProcessingToValidate', 'processing' => 'EInvoiceProcessingProcessing', 'imported' => 'EInvoiceProcessingImported', 'error' => 'EInvoiceProcessingError'), "comment" => "Where the flow stands in the reception journal: docs_pending, received, to_validate, processing, imported, error"),
 		"processing_message" => array("type" => "text", "label" => "EInvoiceProcessingMessage", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 161, 'notnull' => 0, "visible" => "-1", "comment" => "Last message of the processing, the business error to solve"),
 		"nb_attempts" => array("type" => "integer", "label" => "EInvoiceProcessingAttempts", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 162, 'notnull' => 0, "visible" => "-1", "comment" => "Number of processing attempts"),
 		"date_lastattempt" => array("type" => "datetime", "label" => "EInvoiceProcessingLastAttempt", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 163, 'notnull' => 0, "visible" => "-1", "comment" => "Date of the last processing attempt"),
@@ -713,6 +714,44 @@ class Document extends CommonObject
 	}
 
 	/**
+	 * Badge telling where a flow stands in the reception journal.
+	 *
+	 * @param	string	$status		One of the PROCESSING_* constants, empty for a record older than the journal
+	 * @param	string	$message	Message of the last processing, shown on hover
+	 * @return	string				HTML
+	 */
+	public static function processingStatusBadge($status, $message = '')
+	{
+		global $langs;
+
+		$status = (string) $status;
+		if ($status === '') {
+			return '';
+		}
+		$types = array(
+			self::PROCESSING_DOCS_PENDING => 'status0',
+			self::PROCESSING_RECEIVED => 'status1',
+			self::PROCESSING_TO_VALIDATE => 'status3',
+			self::PROCESSING_PROCESSING => 'status7',
+			self::PROCESSING_IMPORTED => 'status4',
+			self::PROCESSING_ERROR => 'status8',
+		);
+		$labels = array(
+			self::PROCESSING_DOCS_PENDING => 'EInvoiceProcessingDocsPending',
+			self::PROCESSING_RECEIVED => 'EInvoiceProcessingReceived',
+			self::PROCESSING_TO_VALIDATE => 'EInvoiceProcessingToValidate',
+			self::PROCESSING_PROCESSING => 'EInvoiceProcessingProcessing',
+			self::PROCESSING_IMPORTED => 'EInvoiceProcessingImported',
+			self::PROCESSING_ERROR => 'EInvoiceProcessingError',
+		);
+		$label = isset($labels[$status]) ? $langs->trans($labels[$status]) : dol_escape_htmltag($status);
+		$title = ((string) $message !== '') ? $label.' - '.(string) $message : $label;
+
+		// The message goes in the tooltip, which dolGetBadge() escapes
+		return dolGetStatus($label, $label, '', $types[$status] ?? 'status0', 5, '', array('tooltip' => $title));
+	}
+
+	/**
 	 * Message of the processing of a flow as stored in the journal: plain text, with nothing a later
 	 * output may turn back into markup. dol_string_nohtmltag() decodes the entities, so a message
 	 * holding "&amp;lt;img ...&amp;gt;" (data of a received invoice) would come out as a tag.
@@ -723,6 +762,41 @@ class Document extends CommonObject
 	public static function journalMessage($message)
 	{
 		return str_replace(array('<', '>'), array("\u{2039}", "\u{203A}"), dol_string_nohtmltag((string) $message));
+	}
+
+	/**
+	 * Whether this record is a received supplier invoice still waiting in the reception journal, the
+	 * flows the screen of a received flow is for.
+	 *
+	 * @return	bool
+	 */
+	public function isWaitingReceivedInvoice()
+	{
+		return $this->flow_type == 'SupplierInvoice' && $this->flow_direction == 'In'
+			&& in_array((string) $this->processing_status, array(self::PROCESSING_DOCS_PENDING, self::PROCESSING_RECEIVED, self::PROCESSING_TO_VALIDATE, self::PROCESSING_PROCESSING, self::PROCESSING_ERROR), true);
+	}
+
+	/**
+	 * Number of received supplier invoices waiting for a user to import them.
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @return	int
+	 */
+	public static function countFlowsToValidate($db)
+	{
+		global $conf;
+
+		$sql = "SELECT COUNT(rowid) as nb FROM ".$db->prefix()."einvoicing_document";
+		$sql .= " WHERE entity = ".((int) $conf->entity);
+		$sql .= " AND processing_status = '".$db->escape(self::PROCESSING_TO_VALIDATE)."'";
+		$resql = $db->query($sql);
+		if (!$resql) {
+			return 0;
+		}
+		$obj = $db->fetch_object($resql);
+		$db->free($resql);
+
+		return $obj ? (int) $obj->nb : 0;
 	}
 
 	/**

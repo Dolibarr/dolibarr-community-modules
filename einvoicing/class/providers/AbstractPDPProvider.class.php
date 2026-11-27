@@ -1656,6 +1656,28 @@ abstract class AbstractPDPProvider
 	const PROCESSING_STALE_MINUTES = 30;
 
 	/**
+	 * Whether the synchronization of this access point collects the received flows into the reception
+	 * journal before processing them. The reception modes and the screen of a received flow need it.
+	 *
+	 * @return	bool
+	 */
+	public function supportsReceptionJournal()
+	{
+		return false;
+	}
+
+	/**
+	 * Whether the received supplier invoices wait for a user to import them (reception mode 'validate')
+	 * instead of being imported by the synchronization.
+	 *
+	 * @return	bool
+	 */
+	public function receptionWaitsForValidation()
+	{
+		return $this->supportsReceptionJournal() && getDolGlobalString('EINVOICING_RECEPTION_MODE') === 'validate';
+	}
+
+	/**
 	 * Name of the access point as the provider column of the reception journal stores it.
 	 *
 	 * @return	string
@@ -2071,17 +2093,25 @@ abstract class AbstractPDPProvider
 	/**
 	 * Collected flows waiting to be processed, in the order they have to be processed.
 	 *
+	 * @param	int		$onlyRowid	Only this row of the journal, which may then also wait for validation
 	 * @return	list<object>|false	Rows of the journal, false on error
 	 */
-	protected function fetchFlowsToProcess()
+	protected function fetchFlowsToProcess($onlyRowid = 0)
 	{
 		global $conf;
 
+		$statuses = array(Document::PROCESSING_RECEIVED, Document::PROCESSING_ERROR);
+		if ($onlyRowid > 0) {
+			$statuses[] = Document::PROCESSING_TO_VALIDATE;
+		}
 		$sql = "SELECT rowid, flow_id, flow_type, flow_direction, tracking_idref, updatedat, processing_status, nb_attempts, date_lastattempt";
 		$sql .= " FROM ".MAIN_DB_PREFIX."einvoicing_document";
 		$sql .= " WHERE entity = ".((int) $conf->entity);
 		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
-		$sql .= " AND (processing_status IN ('".$this->db->escape(Document::PROCESSING_RECEIVED)."', '".$this->db->escape(Document::PROCESSING_ERROR)."')";
+		if ($onlyRowid > 0) {
+			$sql .= " AND rowid = ".((int) $onlyRowid);
+		}
+		$sql .= " AND (processing_status IN ('".implode("', '", array_map(array($this->db, 'escape'), $statuses))."')";
 		$sql .= " OR (processing_status = '".$this->db->escape(Document::PROCESSING_PROCESSING)."' AND date_lastattempt < '".$this->db->idate(dol_now() - self::PROCESSING_STALE_MINUTES * 60)."'))";
 		$sql .= " ORDER BY updatedat ASC, rowid ASC";
 		$resql = $this->db->query($sql);
@@ -2228,11 +2258,16 @@ abstract class AbstractPDPProvider
 	 * supplier invoices, which wait: an invoice must not be imported before the one it follows (a final
 	 * invoice deducting a deposit), nor a status before its invoice.
 	 *
+	 * In reception mode 'validate', the received supplier invoices are not imported here: they wait for
+	 * a user in 'to_validate', and the statuses received about supplier invoices wait for their invoice.
+	 * The statuses about our own invoices are processed in both modes, there is nothing to validate.
+	 *
 	 * @param	?string		$call_id		Call of the synchronization
 	 * @param	int			$maxToProcess	Ceiling on the flows processed, 0 for none
-	 * @return	array{index:int,error:int,failed:int,synced:int,processed:int,postponed:int,queued:int,waiting:int,actions:array<string,array<string,mixed>>,messages:string[],errors:string[],lastFlowId:string}
+	 * @param	int			$onlyRowid		Process only this row of the journal, asked by a user: it is imported whatever the reception mode
+	 * @return	array{index:int,error:int,failed:int,synced:int,processed:int,postponed:int,queued:int,waiting:int,tovalidate:int,actions:array<string,array<string,mixed>>,messages:string[],errors:string[],lastFlowId:string}
 	 */
-	protected function processCollectedFlows($call_id, $maxToProcess = 0)
+	protected function processCollectedFlows($call_id, $maxToProcess = 0, $onlyRowid = 0)
 	{
 		global $db, $langs, $user, $form;
 
@@ -2242,7 +2277,7 @@ abstract class AbstractPDPProvider
 		}
 		dol_include_once('/einvoicing/class/einvoicingsyncpending.class.php');
 
-		$out = array('index' => 0, 'error' => 0, 'failed' => 0, 'synced' => 0, 'processed' => 0, 'postponed' => 0, 'queued' => 0, 'waiting' => 0, 'actions' => array(), 'messages' => array(), 'errors' => array(), 'lastFlowId' => '');
+		$out = array('index' => 0, 'error' => 0, 'failed' => 0, 'synced' => 0, 'processed' => 0, 'postponed' => 0, 'queued' => 0, 'waiting' => 0, 'tovalidate' => 0, 'actions' => array(), 'messages' => array(), 'errors' => array(), 'lastFlowId' => '');
 		$actions = array();
 		$results_messages = array();
 		$error_messages = array();
@@ -2251,8 +2286,9 @@ abstract class AbstractPDPProvider
 		$continueOnError = getDolGlobalInt('EINVOICING_RECEPTION_CONTINUE_ON_ERROR');
 		$blockedVendors = array();		// Vendors with a supplier invoice that failed in this run, by key
 		$supplierFlowFailed = false;	// A supplier invoice failed in this run, whatever its vendor
+		$waitsForValidation = ($onlyRowid <= 0 && $this->receptionWaitsForValidation());
 
-		$records = $this->fetchFlowsToProcess();
+		$records = $this->fetchFlowsToProcess($onlyRowid);
 		if ($records === false) {
 			$errormessage = "Failed to read the reception journal. " . $db->lasterror();
 			$out['messages'][] = $errormessage;
@@ -2272,6 +2308,22 @@ abstract class AbstractPDPProvider
 				'updatedAt' => $record->updatedat ? dol_print_date(strtotime((string) $record->updatedat), '%Y-%m-%dT%H:%M:%S.000Z', 'gmt') : '',
 			);
 			$isSupplierInvoice = ($flow['flowType'] == 'SupplierInvoice' && $flow['flowDirection'] == 'In');
+
+			// Reception mode 'validate': a received supplier invoice waits for a user. One that failed when a
+			// user imported it stays in error with its message, it is not imported again behind their back.
+			if ($waitsForValidation && $isSupplierInvoice) {
+				if ($record->processing_status != Document::PROCESSING_ERROR) {
+					$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_TO_VALIDATE, null);
+					$out['tovalidate']++;
+				}
+				continue;
+			}
+			if ($waitsForValidation && $flow['flowType'] == 'SupplierInvoiceLC' && $flow['flowDirection'] == 'In' && $this->incomingStatusWaitsForItsInvoice($record)) {
+				$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag($flow['flowId']) . " left for the next run: its invoice is not imported yet</span>";
+				$this->setJournalStatus((int) $record->rowid, (string) $record->processing_status, $langs->transnoentitiesnoconv('EInvoiceStatusWaitsForItsInvoice'));
+				$out['waiting']++;
+				continue;
+			}
 
 			// After a failure, what may depend on the flow that failed waits for the next run.
 			if ($continueOnError && $supplierFlowFailed) {
@@ -2404,7 +2456,9 @@ abstract class AbstractPDPProvider
 							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 						}
 						if (!empty($actions[$rescode]['businessmessage'])) {
-							$failureMessage = $actions[$rescode]['businessmessage'];
+							// Kept without the technical message of its help picto, which the log already holds
+							$technicalPicto = $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+							$failureMessage = str_replace($technicalPicto, '', $actions[$rescode]['businessmessage']);
 						}
 					}
 
@@ -2509,6 +2563,90 @@ abstract class AbstractPDPProvider
 		$out['errors'] = $error_messages;
 
 		return $out;
+	}
+
+	/**
+	 * Import now one flow of the reception journal, at the request of a user: a supplier invoice waiting
+	 * for validation, or a flow whose processing failed.
+	 *
+	 * @param	int		$rowid		Row of the journal
+	 * @return	array{res:int,message:string,elementId:int,actions:array<string,array<string,mixed>>,messages:string[]}	res 1 imported, 0 not waiting for processing (already imported, taken by a synchronization), -1 failed
+	 */
+	public function processJournalFlow($rowid)
+	{
+		global $langs;
+
+		$langs->load('einvoicing@einvoicing');
+
+		$out = $this->processCollectedFlows(null, 0, (int) $rowid);
+		$result = array('res' => 1, 'message' => '', 'elementId' => 0, 'actions' => $out['actions'], 'messages' => $out['messages']);
+		if ($out['lastFlowId'] === '') {
+			$result['res'] = 0;
+			$result['message'] = $langs->trans('EInvoiceFlowNotWaitingForProcessing');
+		} else {
+			$sql = "SELECT processing_status, processing_message, fk_element_id FROM ".MAIN_DB_PREFIX."einvoicing_document WHERE rowid = ".((int) $rowid);
+			$resql = $this->db->query($sql);
+			$obj = $resql ? $this->db->fetch_object($resql) : null;
+			if ($out['error'] > 0 || $out['postponed'] > 0 || $out['queued'] > 0 || !$obj || $obj->processing_status != Document::PROCESSING_IMPORTED) {
+				$result['res'] = -1;
+				$result['message'] = ($obj && (string) $obj->processing_message !== '') ? (string) $obj->processing_message : implode(' ', $out['errors']);
+			} else {
+				$result['elementId'] = (int) $obj->fk_element_id;
+			}
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Whether a status received about a supplier invoice has to wait for its invoice: the invoice is not
+	 * in Dolibarr yet, and a received supplier invoice still waits in the journal, maybe that one.
+	 * Processed now, the status would be recorded without its invoice, for good.
+	 *
+	 * @param	object	$record		Row of the journal of the status
+	 * @return	bool
+	 */
+	protected function incomingStatusWaitsForItsInvoice($record)
+	{
+		global $conf;
+
+		$sql = "SELECT COUNT(rowid) as nb FROM ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " WHERE entity = ".((int) $conf->entity);
+		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
+		$sql .= " AND flow_type = 'SupplierInvoice' AND flow_direction = 'In'";
+		$sql .= " AND processing_status IN ('".implode("', '", array_map(array($this->db, 'escape'), array(Document::PROCESSING_DOCS_PENDING, Document::PROCESSING_RECEIVED, Document::PROCESSING_TO_VALIDATE, Document::PROCESSING_PROCESSING, Document::PROCESSING_ERROR)))."')";
+		$resql = $this->db->query($sql);
+		$obj = $resql ? $this->db->fetch_object($resql) : null;
+		if (!$obj || (int) $obj->nb == 0) {
+			return false;
+		}
+
+		// Same lookups as the processing of the status: the flow of the invoice, then its vendor reference.
+		if ((string) $record->tracking_idref !== '' && $this->findSupplierInvoiceByFlowId((string) $record->tracking_idref) > 0) {
+			return false;
+		}
+		dol_include_once('einvoicing/class/utils/CdarHandler.class.php');
+		foreach (array('Original', 'Converted') as $docType) {
+			$stored = $this->readStoredFlowDocument((string) $record->flow_id, $docType);
+			if (empty($stored['response'])) {
+				continue;
+			}
+			try {
+				$cdarHandler = new CdarHandler($this->db);
+				$cdar = $cdarHandler->readFromString((string) $stored['response']);
+			} catch (Exception $e) {
+				continue;
+			}
+			$refDoc = $cdar['AcknowledgementDocument']['ReferenceReferencedDocument'] ?? array();
+			$vendorReference = (string) ($refDoc['IssuerAssignedID'] ?? '');
+			if ($vendorReference === '') {
+				return false;	// Nothing to attach it to, waiting would change nothing
+			}
+
+			return $this->findSupplierInvoiceByVendorReference($vendorReference, (string) ($refDoc['IssuerTradeParty']['GlobalID'] ?? '')) <= 0;
+		}
+
+		return false;
 	}
 
 	/**

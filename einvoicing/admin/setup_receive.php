@@ -281,6 +281,20 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->cssClass = 'minwidth500';
 	$item->fieldParams['warningifon'] = 1;
 
+	// Setup conf to choose whether the received supplier invoices are imported by the synchronization or
+	// wait for a user. Automatic by default, as it always was. Only for the access points whose
+	// synchronization keeps a reception journal.
+	$receptionProvider = getDolGlobalString('EINVOICING_PDP') ? (new PDPProviderManager($db))->getProvider(getDolGlobalString('EINVOICING_PDP')) : null;
+	if (is_object($receptionProvider) && $receptionProvider->supportsReceptionJournal()) {
+		$item = $formSetup->newItem('EINVOICING_RECEPTION_MODE')->setAsSelect(array(
+			'auto' => $langs->transnoentities('EInvoiceReceptionModeAuto'),
+			'validate' => $langs->transnoentities('EInvoiceReceptionModeValidate'),
+		));
+		$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_MODE_HELP');
+		$item->defaultFieldValue = 'auto';
+		$item->cssClass = 'minwidth500';
+	}
+
 	// Setup conf to go on with the other flows when the processing of one fails. Off by default: a run
 	// used to stop on the first business error, and keeps doing so unless asked.
 	$item = $formSetup->newItem('EINVOICING_RECEPTION_CONTINUE_ON_ERROR')->setAsYesNo();
