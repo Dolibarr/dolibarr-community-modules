@@ -819,6 +819,168 @@ class Document extends CommonObject
 	}
 
 	/**
+	 * What a user chose on the screen of a received invoice for this invoice only: the vendor it is
+	 * attached to ('socid') and the product of some of its lines ('lines', product id by line key).
+	 * Kept with the stored documents of the flow, so it goes away with them once the flow is imported.
+	 *
+	 * @param	string	$provider	Access point, as stored in the provider column
+	 * @param	string	$flowId		Flow identifier on the access point
+	 * @return	array{socid?:int,lines?:array<string,int>}
+	 */
+	public static function readFlowChoices($provider, $flowId)
+	{
+		$dir = self::flowStorageDir($provider, $flowId);
+		if ($dir === '' || !is_readable($dir.'/choices.json')) {
+			return array();
+		}
+		$choices = json_decode((string) file_get_contents($dir.'/choices.json'), true);
+
+		return is_array($choices) ? $choices : array();
+	}
+
+	/**
+	 * Record what a user chose for one received invoice, see readFlowChoices().
+	 *
+	 * @param	string								$provider	Access point, as stored in the provider column
+	 * @param	string								$flowId		Flow identifier on the access point
+	 * @param	array{socid?:int,lines?:array<string,int>}	$choices	Choices, replacing the previous ones
+	 * @return	bool
+	 */
+	public static function writeFlowChoices($provider, $flowId, array $choices)
+	{
+		$dir = self::flowStorageDir($provider, $flowId);
+		if ($dir === '' || dol_mkdir($dir) < 0) {
+			return false;
+		}
+		if (file_put_contents($dir.'/choices.json', json_encode($choices)) === false) {
+			return false;
+		}
+		dolChmod($dir.'/choices.json');
+
+		return true;
+	}
+
+	/**
+	 * Key of a line of a received invoice in the choices of a user, the same on the screen and at import:
+	 * its number, vendor reference and label, as the document gives them.
+	 *
+	 * @param	array<string,mixed>	$line	Line as parseInvoiceLines() returns it
+	 * @return	string
+	 */
+	public static function flowLineKey(array $line)
+	{
+		return md5(trim((string) ($line['lineid'] ?? '')).'|'.trim((string) ($line['prodsellerid'] ?? '')).'|'.trim((string) ($line['prodname'] ?? '')));
+	}
+
+	/**
+	 * The choices of a user for a received flow known only by its identifier, as the import knows it.
+	 *
+	 * @param	DoliDB	$db			Database handler
+	 * @param	string	$flowId		Flow identifier on the access point
+	 * @return	array{socid?:int,lines?:array<string,int>}
+	 */
+	public static function readFlowChoicesOfFlow($db, $flowId)
+	{
+		global $conf;
+
+		if ((string) $flowId === '') {
+			return array();
+		}
+		$sql = "SELECT provider FROM ".$db->prefix()."einvoicing_document";
+		$sql .= " WHERE flow_id = '".$db->escape((string) $flowId)."'";
+		$sql .= " AND entity = ".((int) $conf->entity);
+		$sql .= $db->plimit(1);
+		$resql = $db->query($sql);
+		$obj = $resql ? $db->fetch_object($resql) : null;
+
+		return $obj ? self::readFlowChoices((string) $obj->provider, (string) $flowId) : array();
+	}
+
+	/**
+	 * A draft imported from a received flow is deleted: the flow goes back to the reception journal,
+	 * waiting for validation, with the documents the import had attached to the draft. They are copied,
+	 * not moved: the core deletes the directory of the draft after this, inside a transaction files do
+	 * not follow, and a deletion that fails must not leave the draft without its e-invoice.
+	 *
+	 * Runs inside the transaction of FactureFournisseur::delete().
+	 *
+	 * @param	DoliDB				$db			Database handler
+	 * @param	FactureFournisseur	$invoice	Draft being deleted
+	 * @param	string				$provider	Access point whose flows are concerned, as the provider column stores it
+	 * @return	int								Number of flows sent back, -1 on error
+	 */
+	public static function returnImportedFlowsOfDeletedDraft($db, $invoice, $provider)
+	{
+		global $conf, $langs;
+
+		require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php'; // @phpstan-ignore requireOnce.fileNotFound
+		require_once DOL_DOCUMENT_ROOT.'/ecm/class/ecmfiles.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+
+		$sql = "SELECT rowid, flow_id FROM ".$db->prefix()."einvoicing_document";
+		$sql .= " WHERE fk_element_type = 'invoice_supplier' AND fk_element_id = ".((int) $invoice->id);
+		$sql .= " AND flow_type = 'SupplierInvoice' AND flow_direction = 'In'";
+		$sql .= " AND provider = '".$db->escape((string) $provider)."'";
+		$sql .= " AND entity = ".((int) $conf->entity);
+		$resql = $db->query($sql);
+		if (!$resql) {
+			return -1;
+		}
+		$records = array();
+		while ($obj = $db->fetch_object($resql)) {
+			$records[] = $obj;
+		}
+		if (empty($records)) {
+			return 0;
+		}
+
+		// The documents the import attached: its e-invoice and the Original kept beside it
+		$invoicedir = $conf->fournisseur->facture->dir_output.'/'.get_exdir($invoice->id, 2, 0, 0, $invoice, 'invoice_supplier').dol_sanitizeFileName($invoice->ref);
+		$imported = array();
+		if (is_dir($invoicedir)) {
+			foreach (dol_dir_list($invoicedir, 'files', 0, '', array('(\.meta|_preview.*\.png)$')) as $entry) {
+				if (!preg_match('/_(einvoice|original)\.([a-z0-9]+)$/i', $entry['name'], $reg)) {
+					continue;
+				}
+				$ecmfile = new EcmFiles($db);
+				$relativepath = preg_replace('/^'.preg_quote(DOL_DATA_ROOT.'/', '/').'/', '', $invoicedir.'/'.$entry['name']);
+				if ($ecmfile->fetch(0, '', $relativepath) <= 0 || ($ecmfile->gen_or_uploaded !== 'imported' && $ecmfile->description !== 'File imported by the einvoicing module')) {
+					continue;
+				}
+				$imported[(strtolower($reg[1]) == 'einvoice' ? 'Converted' : 'Original')] = array('path' => $invoicedir.'/'.$entry['name'], 'ext' => strtolower($reg[2]));
+			}
+		}
+
+		$langs->load('einvoicing@einvoicing');
+		foreach ($records as $record) {
+			$status = self::PROCESSING_DOCS_PENDING;	// Nothing to copy back: the next synchronization asks the access point
+			$dir = self::flowStorageDir((string) $provider, (string) $record->flow_id);
+			if (!empty($imported) && dol_mkdir($dir) >= 0) {
+				$manifest = array();
+				foreach ($imported as $docType => $file) {
+					$name = $docType.'.'.$file['ext'];
+					if (dol_copy($file['path'], $dir.'/'.$name) > 0) {
+						$manifest[$docType] = array('status_code' => 200, 'file' => $name);
+					}
+				}
+				if (!empty($manifest)) {
+					file_put_contents($dir.'/manifest.json', json_encode($manifest));
+					dolChmod($dir.'/manifest.json');
+					$status = self::PROCESSING_TO_VALIDATE;
+				}
+			}
+			$sql = "UPDATE ".$db->prefix()."einvoicing_document";
+			$sql .= " SET processing_status = '".$db->escape($status)."'";
+			$sql .= ", processing_message = '".$db->escape($langs->transnoentitiesnoconv('EInvoiceDraftDeleted', $invoice->ref))."'";
+			$sql .= " WHERE rowid = ".((int) $record->rowid);
+			if (!$db->query($sql)) {
+				return -1;
+			}
+		}
+
+		return count($records);
+	}
+
+	/**
 	 * Remove the documents stored for a collected flow.
 	 *
 	 * @param	string	$provider	Access point, as stored in the provider column

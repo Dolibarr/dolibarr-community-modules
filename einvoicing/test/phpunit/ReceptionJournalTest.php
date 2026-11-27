@@ -36,6 +36,8 @@ if (!file_exists($dolibarrHtdocs . '/master.inc.php')) {
 require_once $dolibarrHtdocs . '/master.inc.php';
 dol_include_once('einvoicing/class/document.class.php');
 dol_include_once('einvoicing/class/providers/SuperPDPProvider.class.php');
+require_once DOL_DOCUMENT_ROOT . '/fourn/class/fournisseur.facture.class.php';
+require_once DOL_DOCUMENT_ROOT . '/ecm/class/ecmfiles.class.php';
 require_once __DIR__ . '/CommonClassTestCompat.inc.php';
 
 if (empty($user->id)) {
@@ -144,6 +146,8 @@ class ReceptionJournalTest extends CommonClassTest
 {
 	/** @var string[]	Flows whose stored documents are removed after the test */
 	private $flowIds = array();
+	/** @var ?string	Reception mode of the instance, put back after the test */
+	private $receptionMode = null;
 
 	/**
 	 * @return	ReceptionJournalTestProvider
@@ -189,10 +193,13 @@ class ReceptionJournalTest extends CommonClassTest
 	 */
 	protected function setUp(): void
 	{
-		global $db;
+		global $conf, $db;
 
 		parent::setUp();
 		$db->query("DELETE FROM " . MAIN_DB_PREFIX . "einvoicing_document WHERE provider = 'TESTJOURNAL'");
+		// The reception mode of the instance under test does not decide: each test sets the one it needs
+		$this->receptionMode = $conf->global->EINVOICING_RECEPTION_MODE ?? null;
+		unset($conf->global->EINVOICING_RECEPTION_MODE);
 	}
 
 	/**
@@ -200,6 +207,11 @@ class ReceptionJournalTest extends CommonClassTest
 	 */
 	protected function tearDown(): void
 	{
+		global $conf;
+
+		if ($this->receptionMode !== null) {
+			$conf->global->EINVOICING_RECEPTION_MODE = $this->receptionMode;
+		}
 		foreach ($this->flowIds as $flowId) {
 			Document::deleteStoredFlowFiles('TESTJOURNAL', $flowId);
 		}
@@ -503,5 +515,80 @@ XML;
 		$this->assertGreaterThan(0, $document->create($user, 1));
 
 		$this->assertSame(Document::PROCESSING_IMPORTED, $document->processing_status);
+	}
+
+	/**
+	 * A draft imported from a received flow is deleted: the flow waits for validation again, with the
+	 * e-invoice the import had attached to the draft copied back. Without it, the flow waits for its
+	 * documents, which the next synchronization asks the access point for.
+	 *
+	 * @return	void
+	 */
+	public function testADeletedDraftSendsItsFlowBackToValidation()
+	{
+		global $conf, $db, $user;
+
+		$provider = $this->provider();
+		$flow = $this->flow($provider, 'draft');
+		$provider->collectFlow($flow);
+		$provider->call('processCollectedFlows', array(null, 0));
+		$this->assertSame(Document::PROCESSING_IMPORTED, $provider->fetchJournalRecord($flow['flowId'])->processing_status);
+
+		// The draft the flow was imported into, with the e-invoice the import attached to it
+		$draft = new FactureFournisseur($db);
+		$draft->id = 990000 + (getmypid() % 9999);
+		$draft->ref = '(PROVTJ' . getmypid() . ')';
+		$draft->entity = 1;
+		$db->query("UPDATE " . MAIN_DB_PREFIX . "einvoicing_document SET fk_element_id = " . ((int) $draft->id) . " WHERE flow_id = '" . $db->escape($flow['flowId']) . "'");
+		$dir = $conf->fournisseur->facture->dir_output . '/' . get_exdir($draft->id, 2, 0, 0, $draft, 'invoice_supplier') . dol_sanitizeFileName($draft->ref);
+		dol_mkdir($dir);
+		$name = dol_sanitizeFileName($draft->ref) . '-F001_einvoice.xml';
+		file_put_contents($dir . '/' . $name, '<?xml version="1.0"?><Invoice/>');
+		$ecmfile = new EcmFiles($db);
+		$ecmfile->filepath = preg_replace('/^' . preg_quote(DOL_DATA_ROOT . '/', '/') . '/', '', $dir);
+		$ecmfile->filename = $name;
+		$ecmfile->label = md5($name);
+		$ecmfile->fullpath_orig = $name;
+		$ecmfile->gen_or_uploaded = 'imported';
+		$ecmfile->entity = 1;
+		$this->assertGreaterThan(0, $ecmfile->create($user));
+
+		try {
+			$this->assertSame(1, Document::returnImportedFlowsOfDeletedDraft($db, $draft, 'TESTJOURNAL'));
+			$this->assertSame(Document::PROCESSING_TO_VALIDATE, $provider->fetchJournalRecord($flow['flowId'])->processing_status);
+			$stored = $provider->readStoredFlowDocument($flow['flowId'], 'Converted');
+			$this->assertSame('<?xml version="1.0"?><Invoice/>', $stored['response'] ?? null);
+
+			// A second flow of a draft with nothing attached waits for its documents
+			$ecmfile->delete($user);
+			dol_delete_file($dir . '/' . $name);
+			Document::deleteStoredFlowFiles('TESTJOURNAL', $flow['flowId']);
+			$this->assertSame(1, Document::returnImportedFlowsOfDeletedDraft($db, $draft, 'TESTJOURNAL'));
+			$this->assertSame(Document::PROCESSING_DOCS_PENDING, $provider->fetchJournalRecord($flow['flowId'])->processing_status);
+		} finally {
+			if ($ecmfile->id > 0) {
+				$ecmfile->delete($user);
+			}
+			dol_delete_dir_recursive($dir);
+		}
+	}
+
+	/**
+	 * The documents left with a flow that is imported (a draft whose deletion failed after they were
+	 * copied back) are removed by the next synchronization.
+	 *
+	 * @return	void
+	 */
+	public function testDocumentsLeftWithAnImportedFlowAreRemoved()
+	{
+		$provider = $this->provider();
+		$flow = $this->flow($provider, 'orphan');
+		$provider->collectFlow($flow);
+		$provider->call('processCollectedFlows', array(null, 0));
+		Document::writeFlowChoices('TESTJOURNAL', $flow['flowId'], array('socid' => 1));
+		$this->assertDirectoryExists(Document::flowStorageDir('TESTJOURNAL', $flow['flowId']));
+
+		$this->assertSame(1, $provider->call('removeOrphanStoredFlowFiles'));
+		$this->assertDirectoryDoesNotExist(Document::flowStorageDir('TESTJOURNAL', $flow['flowId']));
 	}
 }

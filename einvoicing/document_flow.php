@@ -81,8 +81,11 @@ include_once __DIR__.'/compat/functions.lib.php';
 include_once __DIR__.'/class/document.class.php';
 include_once __DIR__.'/class/providers/PDPProviderManager.class.php';
 include_once __DIR__.'/class/protocols/ProtocolManager.class.php';
+include_once __DIR__.'/class/utils/ReceivedInvoiceVendor.class.php';
 include_once __DIR__.'/lib/einvoicing_document.lib.php';
 include_once __DIR__.'/lib/xmlhighlight.lib.php';
+
+include_once __DIR__.'/class/utils/ReceivedInvoiceFlow.class.php';
 
 // Load translation files required by the page
 $langs->loadLangs(array("einvoicing@einvoicing", "bills", "products", "companies", "other"));
@@ -98,6 +101,12 @@ if ($id <= 0 || $object->fetch($id) <= 0) {
 $permissiontoread = $user->hasRight('einvoicing', 'read');
 // The import creates a supplier invoice, and may create its products and vendor as the setup says
 $permissiontoimport = $user->hasRight('einvoicing', 'write') && ($user->hasRight('fournisseur', 'facture', 'creer') || $user->hasRight('supplier_invoice', 'creer'));
+// Attaching the vendor completes the thirdparty card, creating it opens that card
+$permissiontosetvendor = $user->hasRight('einvoicing', 'write') && $user->hasRight('societe', 'creer');
+// Choosing the product of a line is a choice on the flow. Remembering it for the vendor writes a buying
+// price, and creating a product creates one: both take the right on products.
+$permissiontosetproduct = $user->hasRight('einvoicing', 'write');
+$permissiontocreateproduct = $permissiontosetproduct && $user->hasRight('produit', 'creer');
 
 if (!isModEnabled('einvoicing') || !$permissiontoread) {
 	accessforbidden();
@@ -114,9 +123,7 @@ if (getDolGlobalString('EINVOICING_PDP')) {
 	$providerManager = new PDPProviderManager($db);
 	$provider = $providerManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
 }
-$journalprovider = is_object($provider) ? (string) preg_replace('/ViaPartner$/', '', (string) $provider->providerName) : '';
-$canimport = $permissiontoimport && is_object($provider) && $provider->supportsReceptionJournal() && $journalprovider == $object->provider
-	&& in_array((string) $object->processing_status, array(Document::PROCESSING_RECEIVED, Document::PROCESSING_TO_VALIDATE, Document::PROCESSING_ERROR), true);
+$selfurl = $_SERVER["PHP_SELF"].'?id='.((int) $object->id);
 
 
 /*
@@ -143,17 +150,16 @@ if ($docname !== '') {
 	exit;
 }
 
+$flow = new ReceivedInvoiceFlow($db, $object);
+$canimport = $permissiontoimport && is_object($provider) && $provider->supportsReceptionJournal()
+	&& ReceivedInvoiceFlow::providerShortName($provider) == $object->provider && $flow->isOpen();
+
 $importresult = null;
 if ($action == 'import' && $canimport) {
 	$importresult = $provider->processJournalFlow((int) $object->id);
 	if ($importresult['res'] > 0) {
-		if ($importresult['elementId'] > 0) {
-			setEventMessages($langs->trans("EInvoiceFlowImported"), null, 'mesgs');
-			header("Location: ".DOL_URL_ROOT.'/fourn/facture/card.php?id='.((int) $importresult['elementId']));
-			exit;
-		}
 		setEventMessages($langs->trans("EInvoiceFlowImported"), null, 'mesgs');
-		header("Location: ".dol_buildpath('/einvoicing/document_card.php', 1).'?id='.((int) $object->id));
+		header("Location: ".($importresult['elementId'] > 0 ? DOL_URL_ROOT.'/fourn/facture/card.php?id='.((int) $importresult['elementId']) : dol_buildpath('/einvoicing/document_card.php', 1).'?id='.((int) $object->id)));
 		exit;
 	}
 	if ($importresult['res'] == 0) {
@@ -163,98 +169,69 @@ if ($action == 'import' && $canimport) {
 	}
 	// The record changed (status, message, attempts): read it again for the view
 	$object->fetch($object->id);
-	$canimport = in_array((string) $object->processing_status, array(Document::PROCESSING_RECEIVED, Document::PROCESSING_TO_VALIDATE, Document::PROCESSING_ERROR), true);
+	$canimport = $flow->isOpen();
 }
 
+$flow->load($provider);
 
-/*
- * Read the stored documents (nothing is asked to the access point)
- */
-
-$storeddir = Document::flowStorageDir((string) $object->provider, (string) $object->flow_id);
-$storedfiles = ($storeddir !== '' && is_dir($storeddir)) ? dol_dir_list($storeddir, 'files', 0, '', array('^manifest\.json$')) : array();
-
-$xmlData = '';
-$protocol = null;
-$parsedHeader = array();
-$parsedLines = array();
-$loaderror = '';
-if ($object->processing_status == Document::PROCESSING_DOCS_PENDING) {
-	$loaderror = $langs->trans("EInvoiceFlowDocumentsNotAvailable");
-} elseif (empty($storedfiles)) {
-	$loaderror = $langs->trans("EInvoiceFlowNoStoredDocument");
-} elseif (!is_object($provider) || $journalprovider != $object->provider) {
-	$loaderror = $langs->trans("EInvoiceFlowOfAnotherAccessPoint", dol_escape_htmltag((string) $object->provider));
-} else {
-	try {
-		$xmlData = (string) $provider->fetchFlowXml((string) $object->flow_id, false);
-	} catch (Exception $e) {
-		$loaderror = $langs->trans("FailedToGetFlowContent", dol_escape_htmltag((string) $object->flow_id)).' - '.dol_escape_htmltag($e->getMessage());
+// Actions on the lines picked: give them a product, create one for each, or take the choices back
+$selectedkeys = array();
+foreach ((array) GETPOST('lines', 'array') as $key) {
+	if (is_string($key) && isset($flow->lines[$key])) {
+		$selectedkeys[] = $key;
 	}
-	if ($loaderror === '') {
-		$protocolManager = new ProtocolManager($db);
-		$detectedProtocol = ($xmlData === '') ? '' : $protocolManager->detectProtocolFromContent($xmlData);
-		$protocol = empty($detectedProtocol) ? null : $protocolManager->getProtocol($detectedProtocol);
-		if (!is_object($protocol)) {
-			$loaderror = $langs->trans("FailedToDetectProtocolOfFlow", dol_escape_htmltag((string) $object->flow_id));
+}
+if (in_array($action, array('massassign', 'masscreate', 'massunset'), true) && $permissiontosetproduct && $flow->isOpen() && $flow->vendorId() > 0) {
+	if (empty($selectedkeys)) {
+		setEventMessages($langs->trans("EInvoiceSelectLines"), null, 'warnings');
+	} elseif ($action == 'massassign') {
+		require_once DOL_DOCUMENT_ROOT.'/product/class/product.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+		$productid = GETPOSTINT('productid');
+		$product = new Product($db);
+		if ($productid <= 0 || $product->fetch($productid) <= 0) {
+			setEventMessages($langs->trans("EInvoiceSelectAProduct"), null, 'warnings');
 		} else {
-			try {
-				$parsedHeader = $protocol->parseInvoiceHeader($xmlData);
-				$parsedLines = $protocol->parseInvoiceLines($xmlData);
-			} catch (Exception $e) {
-				$loaderror = $langs->trans("FailedToParseFlowContent", dol_escape_htmltag((string) $object->flow_id)).' - '.dol_escape_htmltag($e->getMessage());
+			$remembered = 0;
+			$problems = array();
+			foreach ($selectedkeys as $key) {
+				$flow->setLineProduct($key, $productid);
+				if (GETPOSTINT('remember') && $permissiontocreateproduct) {
+					$result = $flow->rememberLine($key, $user);
+					if ($result['res'] > 0) {
+						$remembered++;
+					} elseif ($result['res'] < 0) {
+						$problems[] = $result['message'];
+					}
+				}
+			}
+			setEventMessages($langs->trans("EInvoiceLinesAssigned", count($selectedkeys), $remembered, count($selectedkeys) - $remembered), null, 'mesgs');
+			if (!empty($problems)) {
+				setEventMessages('', array_map('dol_escape_htmltag', array_unique($problems)), 'warnings');
 			}
 		}
-	}
-}
-
-
-/*
- * What the import would do, read only
- */
-
-// The lookups come from the CommonProtocol trait, used by the protocols able to import an invoice.
-'@phan-var-force ?CIIProtocol $protocol';
-/** @var ?CIIProtocol $protocol */
-$vendor = null;
-$vendorlookup = array('res' => 0, 'message' => '');
-if (!empty($parsedHeader) && is_object($protocol) && method_exists($protocol, 'findThirdpartyFromEInvoiceSeller')) {
-	$vendorlookup = $protocol->findThirdpartyFromEInvoiceSeller($parsedHeader);
-	if ($vendorlookup['res'] > 0) {
-		$vendor = new Societe($db);
-		if ($vendor->fetch((int) $vendorlookup['res']) <= 0) {
-			$vendor = null;
+	} elseif ($action == 'masscreate' && $permissiontocreateproduct) {
+		$types = GETPOST('newtype', 'array');
+		$refs = GETPOST('newref', 'array');
+		$labels = GETPOST('newlabel', 'array');
+		$created = 0;
+		foreach ($selectedkeys as $key) {
+			$result = $flow->createProductFromLine($key, (int) ($types[$key] ?? 0), (string) ($refs[$key] ?? ''), (string) ($labels[$key] ?? ''), $user);
+			if ($result['res'] > 0) {
+				$created++;
+			} else {
+				setEventMessages(dol_escape_htmltag($result['message']), null, 'errors');
+			}
+		}
+		if ($created > 0) {
+			setEventMessages($langs->trans("EInvoiceProductsCreated", $created), null, 'mesgs');
+		}
+	} elseif ($action == 'massunset') {
+		foreach ($selectedkeys as $key) {
+			$flow->setLineProduct($key, 0);
 		}
 	}
-}
-$socid = is_object($vendor) ? (int) $vendor->id : 0;
-
-// An invoice of that vendor already holding that number: the import would stop on it
-$existinginvoice = null;
-$documentno = trim((string) ($parsedHeader['documentno'] ?? ''));
-if ($socid > 0 && $documentno !== '') {
-	$sql = "SELECT rowid FROM ".MAIN_DB_PREFIX."facture_fourn";
-	$sql .= " WHERE fk_soc = ".((int) $socid);
-	$sql .= " AND ref_supplier = '".$db->escape($documentno)."'";
-	$sql .= " AND entity IN (".getEntity('supplier_invoice').")";
-	$resql = $db->query($sql);
-	if ($resql && ($obj = $db->fetch_object($resql))) {
-		$existinginvoice = new FactureFournisseur($db);
-		if ($existinginvoice->fetch((int) $obj->rowid) <= 0) {
-			$existinginvoice = null;
-		}
-	}
-}
-
-$matchresults = array();
-$nblinesnotfound = 0;
-foreach ($parsedLines as $idx => $parsedLine) {
-	$parsedLine['supplierId'] = $socid;
-	$parsedLine['businessProcessId'] = (string) ($parsedHeader['businessProcessId'] ?? '');
-	$matchresults[$idx] = ($socid > 0 && is_object($protocol)) ? $protocol->findProductFromEinvoiceLine($parsedLine) : array('res' => 0, 'message' => '');
-	if ($matchresults[$idx]['res'] <= 0) {
-		$nblinesnotfound++;
-	}
+	header("Location: ".$selfurl);
+	exit;
 }
 
 
@@ -280,151 +257,219 @@ function einvoicingFlowDate($value)
  */
 
 $form = new Form($db);
-$title = $langs->trans("EInvoiceReceivedFlow");
+$header = $flow->header;
+$isopen = $flow->isOpen();
+$caneditlines = $permissiontosetproduct && $isopen && $flow->vendorId() > 0;
+$blockers = $flow->loadError === '' ? $flow->importBlockers() : array();
 
-llxHeader('', $title, '', '', 0, 0, '', '', '', 'mod-einvoicing page-document_flow');
+llxHeader('', $langs->trans("EInvoiceReceivedFlow"), '', '', 0, 0, array('/einvoicing/js/document_flow.js'), array('/einvoicing/css/document_flow.css'), '', 'mod-einvoicing page-document_flow');
+
+// What the script needs, given to it by the DOM: the script holds no PHP
+$screenattributes = array(
+	'ajax-url' => dol_buildpath('/einvoicing/ajax/flow_choice.php', 1),
+	'token' => newToken(),
+	'id' => (string) ((int) $object->id),
+	'msg-undo' => $langs->transnoentitiesnoconv("Undo"),
+	'msg-error' => $langs->transnoentitiesnoconv("Error"),
+	'msg-retry' => $langs->transnoentitiesnoconv("EInvoiceRetry"),
+	'msg-noresult' => $langs->transnoentitiesnoconv("NoRecordFound"),
+	'msg-search' => $langs->transnoentitiesnoconv("EInvoiceTypeToSearch"),
+	'msg-blocked' => $langs->transnoentitiesnoconv("EInvoiceImportBlocked"),
+);
+print '<div id="flowscreen" class="hidden"';
+foreach ($screenattributes as $attribute => $value) {
+	print ' data-'.$attribute.'="'.dol_escape_htmltag($value).'"';
+}
+print '></div>';
 
 $head = documentPrepareHead($object);
 print dol_get_fiche_head($head, 'flow', $langs->trans("Document"), -1, $object->picto, 0, '', '', 0, '', 1);
 
+// Banner: the number of the invoice as its reference, the vendor under it, the status on the right
+$documentno = trim((string) ($header['documentno'] ?? ''));
+$object->ref = ($documentno !== '' ? $documentno : (string) $object->flow_id);
+$typecodes = array(380 => 'InvoiceStandard', 381 => 'InvoiceAvoir', 384 => 'InvoiceReplacement', 386 => 'InvoiceDeposit');
+$typecode = (string) ($header['documenttypecode'] ?? '');
+$morehtmlref = '<div class="refidno">';
+if ($typecode !== '') {
+	$morehtmlref .= '<span class="opacitymedium">'.(isset($typecodes[(int) $typecode]) ? $langs->trans($typecodes[(int) $typecode]) : $langs->trans("Type").' '.dol_escape_htmltag($typecode)).'</span><br>';
+}
+if (!empty($header)) {
+	$morehtmlref .= img_picto('', 'company', 'class="pictofixedwidth"');
+	if (is_object($flow->vendor)) {
+		$morehtmlref .= $flow->vendor->getNomUrl(0, 'supplier');
+		if ($flow->vendorChosen) {
+			$morehtmlref .= ' <span class="opacitymedium small">('.$langs->trans("EInvoiceVendorChosenForThisInvoiceShort").')</span>';
+		}
+	} elseif ($flow->vendorLookup['res'] < 0) {
+		$morehtmlref .= '<span class="warning">'.dol_escape_htmltag((string) $flow->vendorLookup['message']).'</span>';
+	} elseif (getDolGlobalInt('EINVOICING_THIRDPARTIES_AUTO_GENERATION')) {
+		$morehtmlref .= dol_escape_htmltag((string) ($header['sellername'] ?? '')).' <span class="opacitymedium small">('.$langs->trans("EInvoiceVendorWillBeCreatedShort").')</span>';
+	} else {
+		$morehtmlref .= '<span class="warning">'.img_warning('', 'class="paddingright"').$langs->transnoentitiesnoconv("EInvoiceVendorNotFoundShort", dol_escape_htmltag((string) ($header['sellername'] ?? ''))).'</span>';
+	}
+	if ($permissiontosetvendor && $isopen) {
+		$morehtmlref .= ' <button type="button" class="flowcellbtn" id="flowvendoredit" title="'.dol_escape_htmltag($langs->trans("EInvoiceChangeVendor")).'" aria-label="'.dol_escape_htmltag($langs->trans("EInvoiceChangeVendor")).'">'.img_picto('', 'edit').'</button>';
+	}
+	$sellerids = array();
+	$docsiren = ReceivedInvoiceVendor::documentSiren($header);
+	$docvat = ReceivedInvoiceVendor::documentVat($header);
+	if ($docsiren !== '') {
+		$sellerids[] = $langs->trans("ProfId1Short").' '.$docsiren;
+	}
+	if ($docvat !== '') {
+		$sellerids[] = $langs->trans("VATIntraShort").' '.$docvat;
+	}
+	if (!empty($sellerids)) {
+		$morehtmlref .= '<br><span class="opacitymedium small">'.$langs->trans("EInvoiceOnTheInvoice").' '.dol_escape_htmltag(trim((string) ($header['sellername'] ?? '')).' - '.implode(', ', $sellerids)).'</span>';
+	}
+}
+$morehtmlref .= '</div>';
 $linkback = '<a href="'.dol_buildpath('/einvoicing/document_list.php', 1).'?restore_lastsearch_values=1">'.$langs->trans("BackToList").'</a>';
-dol_banner_tab($object, 'id', $linkback, 1, 'rowid', 'ref', '<div class="refidno"></div>');
+$morehtmlstatus = Document::processingStatusBadge((string) $object->processing_status);
+// The banner prints the ref as HTML: the number written in the invoice is shown as text
+$bannerref = $object->ref;
+$object->ref = dol_escape_htmltag($bannerref);
+dol_banner_tab($object, 'id', $linkback, 1, 'rowid', 'ref', $morehtmlref, '', 0, '', $morehtmlstatus);
+$object->ref = $bannerref;
 
 print '<div class="fichecenter">';
+
+// Left: dates and how the processing went
+print '<div class="fichehalfleft">';
 print '<div class="underbanner clearboth"></div>';
 print '<table class="border centpercent tableforfield">';
-
-print '<tr><td class="titlefield">'.$langs->trans("EInvoiceProcessingStatus").'</td><td>';
-print Document::processingStatusBadge((string) $object->processing_status);
+if (!empty($header)) {
+	print '<tr><td class="titlefield">'.$langs->trans("DateInvoice").'</td><td>'.einvoicingFlowDate($header['documentdate'] ?? '').'</td></tr>';
+	if (!empty($header['paymentDueDate'])) {
+		print '<tr><td>'.$langs->trans("DateMaxPayment").'</td><td>'.einvoicingFlowDate($header['paymentDueDate']).'</td></tr>';
+	}
+	if (!empty($header['paymentTermsText'])) {
+		print '<tr><td>'.$langs->trans("PaymentConditions").'</td><td>'.dol_escape_htmltag((string) $header['paymentTermsText']).'</td></tr>';
+	}
+}
+print '<tr><td class="titlefield">'.$langs->trans("EInvoiceReceivedOn").'</td><td>'.dol_print_date($object->submittedat, 'dayhour', 'tzuser').'</td></tr>';
 if ((int) $object->nb_attempts > 0) {
-	print ' <span class="opacitymedium">'.$langs->trans("EInvoiceProcessingAttempts").': '.((int) $object->nb_attempts);
+	print '<tr><td>'.$langs->trans("EInvoiceProcessingAttempts").'</td><td>'.((int) $object->nb_attempts);
 	if (!empty($object->date_lastattempt)) {
-		print ' - '.dol_print_date($object->date_lastattempt, 'dayhour', 'tzuser');
-	}
-	print '</span>';
-}
-print '</td></tr>';
-if ((string) $object->processing_message !== '') {
-	print '<tr><td>'.$langs->trans("EInvoiceProcessingMessage").'</td><td>';
-	print '<span class="'.($object->processing_status == Document::PROCESSING_ERROR ? 'error' : 'opacitymedium').'">'.dol_escape_htmltag((string) $object->processing_message).'</span>';
-	print '</td></tr>';
-}
-
-if (!empty($parsedHeader)) {
-	// Invoice
-	$typecodes = array(380 => 'InvoiceStandard', 381 => 'InvoiceAvoir', 384 => 'InvoiceReplacement', 386 => 'InvoiceDeposit');
-	$typecode = (string) ($parsedHeader['documenttypecode'] ?? '');
-	print '<tr><td>'.$langs->trans("RefSupplier").'</td><td><b>'.dol_escape_htmltag($documentno).'</b>';
-	if ($typecode !== '') {
-		print ' <span class="opacitymedium">- '.(isset($typecodes[(int) $typecode]) ? $langs->trans($typecodes[(int) $typecode]) : $langs->trans("Type")).' ('.dol_escape_htmltag($typecode).')</span>';
+		print ' <span class="opacitymedium">- '.dol_print_date($object->date_lastattempt, 'dayhour', 'tzuser').'</span>';
 	}
 	print '</td></tr>';
-	print '<tr><td>'.$langs->trans("DateInvoice").'</td><td>'.einvoicingFlowDate($parsedHeader['documentdate'] ?? '').'</td></tr>';
-	if (!empty($parsedHeader['paymentDueDate'])) {
-		print '<tr><td>'.$langs->trans("DateMaxPayment").'</td><td>'.einvoicingFlowDate($parsedHeader['paymentDueDate']).'</td></tr>';
-	}
-
-	// Vendor
-	$sellername = trim((string) ($parsedHeader['sellername'] ?? ''));
-	$sellerids = array();
-	if (!empty($parsedHeader['sellerLegalOrgId'])) {
-		$sellerids[] = $langs->trans("ProfId1Short").' '.(string) $parsedHeader['sellerLegalOrgId'];
-	}
-	if (!empty($parsedHeader['sellerTaxRegistations']['VA'])) {
-		$sellerids[] = $langs->trans("VATIntraShort").' '.(string) $parsedHeader['sellerTaxRegistations']['VA'];
-	}
-	print '<tr><td>'.$langs->trans("Supplier").'</td><td>';
-	print dol_escape_htmltag($sellername);
-	if (!empty($sellerids)) {
-		print ' <span class="opacitymedium">('.dol_escape_htmltag(implode(', ', $sellerids)).')</span>';
-	}
-	print '<br>';
-	if (is_object($vendor)) {
-		print img_picto('', 'tick', 'class="pictofixedwidth"').$langs->trans("EInvoiceVendorFoundAs").' '.$vendor->getNomUrl(1, 'supplier');
-	} elseif ($vendorlookup['res'] < 0) {
-		print img_warning('', 'class="pictofixedwidth"').dol_escape_htmltag((string) $vendorlookup['message']);
-	} elseif (getDolGlobalInt('EINVOICING_THIRDPARTIES_AUTO_GENERATION')) {
-		print img_picto('', 'info', 'class="pictofixedwidth"').$langs->trans("EInvoiceVendorWillBeCreated");
-	} else {
-		print img_warning('', 'class="pictofixedwidth"').$langs->trans("EInvoiceVendorNotFound");
-	}
-	print '</td></tr>';
-
-	// Totals announced by the document
-	$currency = (string) ($parsedHeader['invoiceCurrency'] ?? '');
-	print '<tr><td>'.$langs->trans("AmountHT").'</td><td>'.price((float) ($parsedHeader['taxBasisTotalAmount'] ?? 0), 0, $langs, 1, -1, -1, $currency).'</td></tr>';
-	print '<tr><td>'.$langs->trans("AmountVAT").'</td><td>'.price((float) ($parsedHeader['taxTotalAmount'] ?? 0), 0, $langs, 1, -1, -1, $currency).'</td></tr>';
-	print '<tr><td>'.$langs->trans("AmountTTC").'</td><td><b>'.price((float) ($parsedHeader['grandTotalAmount'] ?? 0), 0, $langs, 1, -1, -1, $currency).'</b></td></tr>';
 }
-
-// The documents received, as stored
-if (!empty($storedfiles)) {
-	$doclabels = array('Metadata' => 'EInvoiceFlowDocMetadata', 'Original' => 'EInvoiceFlowDocOriginal', 'Converted' => 'EInvoiceFlowDocConverted', 'ReadableView' => 'EInvoiceFlowDocReadableView');
-	print '<tr><td>'.$langs->trans("EInvoiceFlowReceivedDocuments").'</td><td>';
-	$links = array();
-	foreach ($storedfiles as $storedfile) {
-		$doctype = preg_replace('/\..*$/', '', (string) $storedfile['name']);
-		$url = $_SERVER["PHP_SELF"].'?id='.((int) $object->id).'&getfile='.urlencode((string) $storedfile['name']);
-		$label = isset($doclabels[$doctype]) ? $langs->trans($doclabels[$doctype]) : (string) $storedfile['name'];
-		$links[] = '<a href="'.dol_escape_htmltag($url).'" target="_blank" rel="noopener noreferrer">'.img_mime((string) $storedfile['name'], '', 'pictofixedwidth').dol_escape_htmltag($label).'</a>';
-	}
-	print implode(' &nbsp; ', $links);
-	print '</td></tr>';
-}
-
 print '</table>';
 print '</div>';
 
+// Right: what the invoice amounts to, and the documents received
+print '<div class="fichehalfright">';
+print '<div class="underbanner clearboth"></div>';
+print '<table class="border centpercent tableforfield">';
+if (!empty($header)) {
+	$currency = (string) ($header['invoiceCurrency'] ?? '');
+	if (!preg_match('/^[A-Z]{3}$/', $currency)) {
+		$currency = '';	// Printed as is by price(): only an ISO 4217 code
+	}
+	print '<tr><td class="titlefield">'.$langs->trans("AmountHT").'</td><td class="nowraponall flowamount">'.price((float) ($header['taxBasisTotalAmount'] ?? 0), 0, $langs, 1, -1, -1, $currency).'</td></tr>';
+	print '<tr><td>'.$langs->trans("AmountVAT").'</td><td class="nowraponall flowamount">'.price((float) ($header['taxTotalAmount'] ?? 0), 0, $langs, 1, -1, -1, $currency).'</td></tr>';
+	print '<tr><td>'.$langs->trans("AmountTTC").'</td><td class="nowraponall flowamount"><b>'.price((float) ($header['grandTotalAmount'] ?? 0), 0, $langs, 1, -1, -1, $currency).'</b></td></tr>';
+}
+$storedfiles = $flow->storedFiles();
+if (!empty($storedfiles)) {
+	$doclabels = array('ReadableView' => 'EInvoiceFlowDocReadableView', 'Original' => 'EInvoiceFlowDocOriginal', 'Converted' => 'EInvoiceFlowDocConverted', 'Metadata' => 'EInvoiceFlowDocMetadata');
+	$links = array();
+	foreach (array_keys($doclabels) as $doctype) {
+		foreach ($storedfiles as $storedfile) {
+			if (preg_replace('/\..*$/', '', (string) $storedfile['name']) !== $doctype) {
+				continue;
+			}
+			$url = $selfurl.'&getfile='.urlencode((string) $storedfile['name']);
+			$links[] = '<a href="'.dol_escape_htmltag($url).'" target="_blank" rel="noopener noreferrer" class="nowraponall">'.img_mime((string) $storedfile['name'], '', 'pictofixedwidth').$langs->trans($doclabels[$doctype]).'</a>';
+		}
+	}
+	print '<tr><td class="titlefield">'.$langs->trans("EInvoiceFlowReceivedDocuments").'</td><td>'.implode(' &nbsp; ', $links).'</td></tr>';
+}
+print '</table>';
+print '</div>';
+
+print '</div>';
+print '<div class="clearboth"></div>';
 print dol_get_fiche_end();
 
-
-// Buttons
-print '<div class="tabsAction">';
-if ($socid > 0 && $nblinesnotfound > 0) {
-	print dolGetButtonAction('', $langs->trans("MapEInvoiceProducts"), 'default', dol_buildpath('/einvoicing/product_mapping.php', 1).'?flowid='.urlencode((string) $object->flow_id).'&socid='.((int) $socid), '', $user->hasRight('einvoicing', 'write'));
+// What went wrong last time, and what can be done about it
+if ((string) $object->processing_message !== '') {
+	$iserror = ($object->processing_status == Document::PROCESSING_ERROR);
+	print '<div class="'.($iserror ? 'error' : 'info').'">'.($iserror ? '<b>'.$langs->trans("EInvoiceLastImportAttempt").'</b> ' : '').dol_escape_htmltag((string) $object->processing_message);
+	if (is_array($importresult) && $importresult['res'] < 0) {
+		foreach ($importresult['actions'] as $tmpaction) {
+			if (!empty($tmpaction['action'])) {
+				print '<br>'.$tmpaction['action'];
+			}
+		}
+	}
+	print '</div>';
 }
-if (in_array((string) $object->processing_status, array(Document::PROCESSING_RECEIVED, Document::PROCESSING_TO_VALIDATE, Document::PROCESSING_ERROR), true)) {
+if ($flow->loadError !== '') {
+	print '<div class="warning">'.dol_escape_htmltag($flow->loadError).'</div>';
+}
+$existinginvoice = $flow->existingInvoice();
+if ($existinginvoice) {
+	print '<div class="warning">'.$langs->transnoentitiesnoconv("EInvoiceFlowAlreadyImportedAs", $existinginvoice->getNomUrl(1)).'</div>';
+}
+
+// The single action of the screen. Greyed, saying why, while the import would stop for sure.
+print '<div class="tabsAction" id="flowactions">';
+if ($isopen) {
+	$blocked = !empty($blockers);
 	if ($canimport) {
-		print '<form method="POST" action="'.$_SERVER["PHP_SELF"].'?id='.((int) $object->id).'" class="inline-block">';
+		print '<form method="POST" action="'.$selfurl.'" class="inline-block">';
 		print '<input type="hidden" name="token" value="'.newToken().'">';
 		print '<input type="hidden" name="action" value="import">';
-		print '<input type="submit" class="butAction" value="'.dol_escape_htmltag($langs->trans("EInvoiceImportFlow")).'">';
+		print '<button type="submit" id="flowimport" class="butAction'.($blocked ? ' butActionRefused' : '').'"'.($blocked ? ' disabled' : '');
+		print ' title="'.dol_escape_htmltag($blocked ? $langs->transnoentitiesnoconv("EInvoiceImportBlocked").' '.implode(' ', $blockers) : '').'">'.$langs->trans("EInvoiceImportFlow").'</button>';
 		print '</form>';
+		print '<div id="flowblockers" class="opacitymedium small'.($blocked ? '' : ' hidden').'">'.dol_escape_htmltag(implode(' ', $blockers)).'</div>';
 	} else {
-		print dolGetButtonAction($langs->trans("NotEnoughPermissions"), $langs->trans("EInvoiceImportFlow"), 'default', '#', '', false);
+		print '<span class="butActionRefused classfortooltip" title="'.dol_escape_htmltag($langs->trans("NotEnoughPermissions")).'">'.$langs->trans("EInvoiceImportFlow").'</span>';
 	}
 }
 print '</div>';
 
-if ($loaderror !== '') {
-	print '<div class="warning">'.$loaderror.'</div>';
-}
-
-// What the import said when it failed: its message is shown above with the status, here are the
-// actions to do, with their links
-if (is_array($importresult) && $importresult['res'] < 0) {
-	$actionstodo = array();
-	foreach ($importresult['actions'] as $tmpaction) {
-		if (!empty($tmpaction['action'])) {
-			$actionstodo[] = $tmpaction['action'];
+// Lines
+if (!empty($flow->lines)) {
+	$nbmissing = 0;
+	foreach (array_keys($flow->lines) as $key) {
+		if ($flow->lineMatch($key)['res'] <= 0) {
+			$nbmissing++;
 		}
 	}
-	if (!empty($actionstodo)) {
-		print '<div class="warning">'.implode('<br>', $actionstodo).'</div>';
+	$titleextra = ($flow->vendorId() > 0) ? ' <span id="flowmissing" class="badge badge-warning'.($nbmissing > 0 ? '' : ' hidden').'">'.$langs->trans("EInvoiceNbLinesWithoutProduct", $nbmissing).'</span>' : '';
+	print load_fiche_titre($langs->trans("EInvoiceFlowLines", count($flow->lines)).$titleextra, '', '');
+
+	print '<form method="POST" action="'.$selfurl.'" id="flowlinesform">';
+	print '<input type="hidden" name="token" value="'.newToken().'">';
+	print '<input type="hidden" name="action" value="" id="flowlinesaction">';
+
+	// Actions on the lines picked, shown once a line is picked, as on the lists of the core
+	if ($caneditlines) {
+		print '<div class="flowmassbar hidden" id="flowmassbar">';
+		print '<span id="flowlinesnb" class="paddingright">'.$langs->trans("EInvoiceNbLinesSelected", '<b>0</b>').'</span>';
+		print '<select id="flowmassaction" class="flat minwidth200" aria-label="'.dol_escape_htmltag($langs->trans("Action")).'">';
+		print '<option value="">'.$langs->trans("SelectAction").'</option>';
+		print '<option value="massassign">'.$langs->trans("EInvoiceMassAssign").'</option>';
+		if ($permissiontocreateproduct) {
+			print '<option value="masscreate">'.$langs->trans("EInvoiceMassCreate").'</option>';
+		}
+		print '<option value="massunset">'.$langs->trans("EInvoiceMassUnset").'</option>';
+		print '</select>';
+		print ' <button type="button" class="button small" id="flowmassconfirm" disabled>'.$langs->trans("Confirm").'</button>';
+		print '</div>';
 	}
-}
-
-if ($existinginvoice) {
-	print '<div class="warning">'.$langs->trans("EInvoiceFlowAlreadyImportedAs", $existinginvoice->getNomUrl(1)).'</div>';
-}
-
-// Lines
-if (!empty($parsedLines)) {
-	print load_fiche_titre($langs->trans("EInvoiceFlowLines", count($parsedLines)), '', '');
 
 	print '<div class="div-table-responsive">';
-	print '<table class="noborder centpercent">';
+	print '<table class="noborder centpercent" id="flowlines">';
 	print '<tr class="liste_titre">';
+	if ($caneditlines) {
+		print '<th class="width25 center"><input type="checkbox" id="flowlinesall" aria-label="'.dol_escape_htmltag($langs->trans("SelectAll")).'"></th>';
+	}
 	print '<th>'.$langs->trans("Line").'</th>';
 	print '<th>'.$langs->trans("VendorProductRef").'</th>';
 	print '<th>'.$langs->trans("Label").'</th>';
@@ -432,54 +477,160 @@ if (!empty($parsedLines)) {
 	print '<th class="right">'.$langs->trans("PriceUHT").'</th>';
 	print '<th class="right">'.$langs->trans("VATRate").'</th>';
 	print '<th class="right">'.$langs->trans("TotalHT").'</th>';
-	print '<th>'.$langs->trans("DolibarrProduct").'</th>';
+	print '<th class="minwidth300">'.$langs->trans("DolibarrProduct").'</th>';
 	print '</tr>';
 
-	foreach ($parsedLines as $idx => $parsedLine) {
-		$unitprice = (is_object($protocol) && method_exists($protocol, 'resolveLineUnitPrice')) ? (float) $protocol->resolveLineUnitPrice($parsedLine) : (float) ($parsedLine['netpriceamount'] ?? 0);
-
-		print '<tr class="oddeven">';
-		print '<td>'.dol_escape_htmltag((string) ($parsedLine['lineid'] ?? ($idx + 1))).'</td>';
-		print '<td>'.dol_escape_htmltag((string) ($parsedLine['prodsellerid'] ?? '')).'</td>';
-		print '<td class="tdoverflowmax300" title="'.dol_escape_htmltag((string) ($parsedLine['prodname'] ?? '')).'">'.dol_escape_htmltag((string) ($parsedLine['prodname'] ?? '')).'</td>';
-		print '<td class="right nowraponall">'.dol_escape_htmltag((string) ($parsedLine['billedquantity'] ?? '')).' '.dol_escape_htmltag((string) ($parsedLine['billedquantityunitcode'] ?? '')).'</td>';
-		print '<td class="right nowraponall">'.price($unitprice).'</td>';
-		print '<td class="right nowraponall">'.price((float) ($parsedLine['rateApplicablePercent'] ?? 0)).'%</td>';
-		print '<td class="right nowraponall">'.price((float) ($parsedLine['lineTotalAmount'] ?? 0)).'</td>';
-
-		print '<td>';
-		$match = $matchresults[$idx];
-		if ($match['res'] > 0) {
-			$producttmp = new Product($db);
-			print ($producttmp->fetch((int) $match['res']) > 0) ? $producttmp->getNomUrl(1) : $langs->trans("Product").' #'.((int) $match['res']);
-			if (($match['matchtype'] ?? '') == 'defaultrouting') {
-				$routingtype = (string) ($match['routingtype'] ?? '');
-				print ' <span class="opacitymedium">('.$langs->trans($routingtype == 'catchall' ? 'LineRoutedToCatchallProduct' : ($routingtype == 'service' ? 'LineRoutedToDefaultService' : 'LineRoutedToDefaultProduct')).')</span>';
-			}
-			print ' '.$form->textwithpicto('', dol_escape_htmltag((string) $match['message']), 1, 'help');
-		} elseif ($match['res'] < 0) {
-			print img_warning('', 'class="pictofixedwidth"').'<span class="warning">'.dol_escape_htmltag((string) $match['message']).'</span>';
-		} elseif ($socid <= 0) {
-			print '<span class="opacitymedium">'.$langs->trans("EInvoiceProductNeedsTheVendor").'</span>';
-		} elseif (getDolGlobalInt('EINVOICING_PRODUCTS_AUTO_GENERATION')) {
-			print img_picto('', 'info', 'class="pictofixedwidth"').$langs->trans("EInvoiceProductWillBeCreated");
-		} elseif (getDolGlobalInt('EINVOICING_IMPORT_AS_FREE_LINES')) {
-			print img_picto('', 'info', 'class="pictofixedwidth"').$langs->trans("EInvoiceLineWillBeFree");
-		} else {
-			print img_warning('', 'class="pictofixedwidth"').$langs->trans("EInvoiceProductNotFound");
+	foreach ($flow->lines as $key => $line) {
+		$unitprice = method_exists($flow->protocol, 'resolveLineUnitPrice') ? (float) $flow->protocol->resolveLineUnitPrice($line) : (float) ($line['netpriceamount'] ?? 0);
+		$reffourn = trim((string) ($line['prodsellerid'] ?? ''));
+		$label = trim((string) ($line['prodname'] ?? ''));
+		print '<tr class="oddeven flowline" data-line="'.$key.'" data-ref="'.dol_escape_htmltag($reffourn).'" data-label="'.dol_escape_htmltag($label).'" data-vat="'.price2num((float) ($line['rateApplicablePercent'] ?? 0)).'">';
+		if ($caneditlines) {
+			print '<td class="center"><input type="checkbox" class="flowlinecheck" name="lines[]" value="'.$key.'" aria-label="'.dol_escape_htmltag($label).'"></td>';
 		}
-		print '</td>';
+		print '<td>'.dol_escape_htmltag((string) ($line['lineid'] ?? '')).'</td>';
+		print '<td>'.dol_escape_htmltag($reffourn).'</td>';
+		print '<td class="tdoverflowmax300" title="'.dol_escape_htmltag($label).'">'.dol_escape_htmltag($label).'</td>';
+		print '<td class="right nowraponall">'.dol_escape_htmltag((string) ($line['billedquantity'] ?? '')).' '.dol_escape_htmltag((string) ($line['billedquantityunitcode'] ?? '')).'</td>';
+		print '<td class="right nowraponall">'.price($unitprice).'</td>';
+		print '<td class="right nowraponall">'.price((float) ($line['rateApplicablePercent'] ?? 0)).'%</td>';
+		print '<td class="right nowraponall">'.price((float) ($line['lineTotalAmount'] ?? 0)).'</td>';
+		print '<td class="flowproductcell" data-line="'.$key.'">'.$flow->renderProductCell($key, $permissiontosetproduct, $permissiontocreateproduct).'</td>';
 		print '</tr>';
 	}
-
 	print '</table>';
 	print '</div>';
+
+	// Give the lines picked a product: the product, and whether to remember it for the vendor
+	if ($caneditlines) {
+		print '<dialog id="flowassigndialog" class="flowdialog" aria-labelledby="flowassigntitle">';
+		print '<div class="flowdialogtitle" id="flowassigntitle">'.$langs->trans("EInvoiceMassAssign").'</div>';
+		print '<p class="opacitymedium flowdialogcount"></p>';
+		print '<div class="flowpicker" data-kind="product" data-name="productid">';
+		print '<input type="text" class="flat minwidth300 flowpickerinput" autocomplete="off" role="combobox" aria-expanded="false" aria-label="'.dol_escape_htmltag($langs->trans("Product")).'" placeholder="'.dol_escape_htmltag($langs->trans("EInvoiceTypeToSearch")).'">';
+		print '<input type="hidden" name="productid" value="">';
+		print '<ul class="flowpickerlist" role="listbox" hidden></ul>';
+		print '</div>';
+		if ($permissiontocreateproduct) {
+			print '<label class="flowremember"><input type="checkbox" name="remember" value="1"> '.$langs->transnoentitiesnoconv("EInvoiceRememberForVendorShort", dol_escape_htmltag($flow->vendor->name)).'</label>';
+			print '<div class="small opacitymedium">'.$langs->trans("EInvoiceRememberForVendorHelp").'</div>';
+		}
+		print '<div class="flowdialogbuttons">';
+		print '<button type="button" class="button button-cancel flowdialogcancel">'.$langs->trans("Cancel").'</button>';
+		print '<button type="button" class="button flowdialogsubmit" data-action="massassign">'.$langs->trans("EInvoiceAssign").'</button>';
+		print '</div>';
+		print '</dialog>';
+
+		// Create a product for each line picked, its fields filled from the line
+		if ($permissiontocreateproduct) {
+			print '<dialog id="flowcreatedialog" class="flowdialog" aria-labelledby="flowcreatetitle">';
+			print '<div class="flowdialogtitle" id="flowcreatetitle">'.$langs->trans("EInvoiceMassCreate").'</div>';
+			print '<p class="opacitymedium">'.$langs->trans("EInvoiceMassCreateHelp").'</p>';
+			print '<table class="noborder centpercent">';
+			print '<tr class="liste_titre"><th>'.$langs->trans("Line").'</th><th>'.$langs->trans("Type").'</th><th>'.$langs->trans("Ref").'</th><th>'.$langs->trans("Label").'</th></tr>';
+			foreach ($flow->lines as $key => $line) {
+				$reffourn = trim((string) ($line['prodsellerid'] ?? ''));
+				print '<tr class="flowcreaterow hidden" data-line="'.$key.'">';
+				print '<td>'.dol_escape_htmltag((string) ($line['lineid'] ?? '')).'</td>';
+				print '<td><select name="newtype['.$key.']" class="flat" disabled><option value="0">'.$langs->trans("Product").'</option><option value="1">'.$langs->trans("Service").'</option></select></td>';
+				// The reference the import would give it, else one made from the label
+				$labelref = strtoupper(trim((string) preg_replace('/[^A-Za-z0-9]+/', '-', dol_string_unaccent(trim((string) ($line['prodname'] ?? '')))), '-'));
+				$newref = ($reffourn !== '') ? 'EI-'.dol_sanitizeFileName($reffourn) : ($labelref !== '' ? 'EI-'.dol_substr($labelref, 0, 40) : '');
+				print '<td><input type="text" name="newref['.$key.']" class="flat minwidth150" maxlength="128" disabled value="'.dol_escape_htmltag(dol_substr($newref, 0, 128)).'"></td>';
+				print '<td><input type="text" name="newlabel['.$key.']" class="flat minwidth250" maxlength="255" disabled value="'.dol_escape_htmltag(dol_substr(trim((string) ($line['prodname'] ?? '')), 0, 255)).'"></td>';
+				print '</tr>';
+			}
+			print '</table>';
+			print '<div class="flowdialogbuttons">';
+			print '<button type="button" class="button button-cancel flowdialogcancel">'.$langs->trans("Cancel").'</button>';
+			print '<button type="button" class="button flowdialogsubmit" data-action="masscreate">'.$langs->trans("EInvoiceCreateProducts").'</button>';
+			print '</div>';
+			print '</dialog>';
+		}
+	}
+	print '</form>';
+}
+
+// Choose the vendor: the thirdparties that look like it first, any other one by a search
+if (!empty($header) && $permissiontosetvendor && $isopen) {
+	$vendorhelper = new ReceivedInvoiceVendor($db);
+	// The current vendor is not one to choose
+	$candidates = array_values(array_filter($vendorhelper->findCandidates($header), function ($candidate) use ($flow) {
+		return $candidate['id'] != $flow->vendorId();
+	}));
+	print '<dialog id="flowvendordialog" class="flowdialog" aria-labelledby="flowvendortitle">';
+	print '<div class="flowdialogtitle" id="flowvendortitle">'.$langs->trans("EInvoiceChangeVendor").'</div>';
+	if ($flow->vendorFoundId > 0) {
+		print '<p class="opacitymedium">'.$langs->trans("EInvoiceChangeVendorForThisInvoice").'</p>';
+	} elseif (ReceivedInvoiceVendor::documentSiren($header) === '' && ReceivedInvoiceVendor::documentVat($header) === '') {
+		print '<p class="opacitymedium">'.$langs->trans("EInvoiceVendorWithoutIdentifier").'</p>';
+	} else {
+		print '<p class="opacitymedium">'.$langs->trans("EInvoiceVendorWillBeCompleted").'</p>';
+	}
+	if (!empty($candidates)) {
+		print '<div class="small opacitymedium paddingbottom">'.$langs->trans("EInvoiceVendorLookalikes").'</div>';
+		print '<ul class="flowcandidates">';
+		foreach ($candidates as $candidate) {
+			$blocked = ($candidate['blocked'] !== '');
+			$detail = trim(implode(' - ', array_filter(array($candidate['idprof1'], trim($candidate['zip'].' '.$candidate['town'])))));
+			print '<li class="'.($blocked ? 'opacitymedium' : '').'">';
+			print '<label><input type="radio" name="flowvendorpick" value="'.$candidate['id'].'"'.($blocked ? ' disabled' : '').'> <b>'.dol_escape_htmltag($candidate['name']).'</b>';
+			if ($detail !== '') {
+				print ' <span class="opacitymedium small">'.dol_escape_htmltag($detail).'</span>';
+			}
+			if ($blocked) {
+				print ' <span class="small">('.$langs->trans($candidate['blocked']).')</span>';
+			}
+			print '</label></li>';
+		}
+		print '</ul>';
+	}
+	print '<div class="small opacitymedium paddingtop">'.$langs->trans("EInvoiceVendorSearchOther").'</div>';
+	print '<div class="flowpicker" data-kind="thirdparty" data-name="flowvendorsearch">';
+	print '<input type="text" class="flat minwidth300 flowpickerinput" autocomplete="off" role="combobox" aria-expanded="false" aria-label="'.dol_escape_htmltag($langs->trans("ThirdParty")).'" placeholder="'.dol_escape_htmltag($langs->trans("EInvoiceTypeToSearch")).'">';
+	print '<input type="hidden" name="flowvendorsearch" value="">';
+	print '<ul class="flowpickerlist" role="listbox" hidden></ul>';
+	print '</div>';
+
+	// A new thirdparty, its card filled with what the document says
+	$address = implode("\n", array_filter(array((string) ($header['sellerlineone'] ?? ''), (string) ($header['sellerlinetwo'] ?? ''), (string) ($header['sellerlinethree'] ?? ''))));
+	$countryid = 0;
+	if (!empty($header['sellercountry'])) {
+		$resqlcountry = $db->query("SELECT rowid FROM ".MAIN_DB_PREFIX."c_country WHERE code = '".$db->escape((string) $header['sellercountry'])."'");
+		$objcountry = $resqlcountry ? $db->fetch_object($resqlcountry) : null;
+		$countryid = $objcountry ? (int) $objcountry->rowid : 0;
+	}
+	$createparams = array_filter(array(
+		'action' => 'create',
+		'type' => 'f',
+		'fournisseur' => 1,
+		'name' => (string) ($header['sellername'] ?? ''),
+		'name_alias' => (string) ($header['sellerTradingName'] ?? ''),
+		'address' => $address,
+		'zipcode' => (string) ($header['sellerpostcode'] ?? ''),
+		'town' => (string) ($header['sellercity'] ?? ''),
+		'email' => (string) ($header['sellercontactemailaddr'] ?? ''),
+		'idprof1' => ReceivedInvoiceVendor::documentSiren($header),
+		'tva_intra' => ReceivedInvoiceVendor::documentVat($header),
+		'country_id' => $countryid,
+		'backtopage' => $selfurl,
+	), function ($value) {
+		return $value !== '' && $value !== 0;
+	});
+	print '<div class="flowdialogbuttons">';
+	print '<a class="butActionSmall flowdialogsecondary" href="'.DOL_URL_ROOT.'/societe/card.php?'.dol_escape_htmltag(http_build_query($createparams)).'">'.img_picto('', 'add', 'class="pictofixedwidth"').$langs->trans("EInvoiceCreateVendor").'</a>';
+	print '<span>';
+	print '<button type="button" class="button button-cancel flowdialogcancel">'.$langs->trans("Cancel").'</button>';
+	print '<button type="button" class="button" id="flowvendorsubmit">'.$langs->trans("EInvoiceAttachVendor").'</button>';
+	print '</span>';
+	print '</div>';
+	print '</dialog>';
 }
 
 // The XML the import reads, escaped token by token by einvoicingXmlSourceToHtml()
-if ($xmlData !== '') {
+if ($flow->xml !== '') {
 	print '<br><details><summary class="cursorpointer">'.$langs->trans("EInvoiceFlowShowXml").'</summary>';
-	print '<pre class="xmlsource">'.einvoicingXmlSourceToHtml($xmlData).'</pre>';
+	print '<pre class="xmlsource">'.einvoicingXmlSourceToHtml($flow->xml).'</pre>';
 	print einvoicingXmlSourceCss(1, function_exists('getNonce') ? getNonce() : '');
 	print '</details>';
 }

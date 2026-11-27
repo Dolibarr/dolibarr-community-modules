@@ -1996,6 +1996,8 @@ abstract class AbstractPDPProvider
 	{
 		global $conf;
 
+		$this->removeOrphanStoredFlowFiles();
+
 		$sql = "SELECT rowid, flow_id, flow_type, flow_direction, updatedat, processing_status FROM ".MAIN_DB_PREFIX."einvoicing_document";
 		$sql .= " WHERE entity = ".((int) $conf->entity);
 		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
@@ -2016,6 +2018,33 @@ abstract class AbstractPDPProvider
 			$this->refreshCollectedFlow($record, array());
 			$current = $this->fetchJournalRecord((string) $record->flow_id);
 			if ($current && $current->processing_status == Document::PROCESSING_RECEIVED) {
+				$nb++;
+			}
+		}
+
+		return $nb;
+	}
+
+	/**
+	 * Remove the documents stored for flows that are imported. A draft whose deletion failed after its
+	 * documents were copied back to its flow leaves them there (see Document::returnImportedFlowsOfDeletedDraft()).
+	 *
+	 * @return	int		Number of flows cleaned
+	 */
+	protected function removeOrphanStoredFlowFiles()
+	{
+		$base = dirname(Document::flowStorageDir($this->journalProviderName(), 'x'));
+		if (!is_dir($base)) {
+			return 0;
+		}
+		$nb = 0;
+		foreach (scandir($base) ?: array() as $flowId) {
+			if ($flowId === '.' || $flowId === '..' || !is_dir($base.'/'.$flowId)) {
+				continue;
+			}
+			$record = $this->fetchJournalRecord($flowId);
+			if ($record && $record->processing_status == Document::PROCESSING_IMPORTED) {
+				Document::deleteStoredFlowFiles($this->journalProviderName(), $flowId);
 				$nb++;
 			}
 		}
