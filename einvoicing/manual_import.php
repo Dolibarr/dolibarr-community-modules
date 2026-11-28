@@ -24,7 +24,7 @@
 
 $res = 0;
 // Try main.inc.php into web root known defined into CONTEXT_DOCUMENT_ROOT (not always defined)
-if (!$res && !empty($_SERVER["CONTEXT_DOCUMENT_ROOT"])) {
+if (!empty($_SERVER["CONTEXT_DOCUMENT_ROOT"])) {
 	$res = @include $_SERVER["CONTEXT_DOCUMENT_ROOT"]."/main.inc.php";
 }
 // Try main.inc.php into web root detected using web root calculated from SCRIPT_FILENAME
@@ -89,12 +89,6 @@ if (!$user->hasRight('einvoicing', 'read')) {
 	accessforbidden();
 }
 
-// DEBUG: Afficher les données de soumission
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-	dol_syslog('manual_import: POST received, action=' . $action . ', FILES=' . count($_FILES), LOG_DEBUG);
-	dol_syslog('manual_import: FILES[einvoice_file]=' . print_r($_FILES['einvoice_file'] ?? 'NOT SET', true), LOG_DEBUG);
-}
-
 $action = GETPOST('action', 'aZ09');
 $backtopage = GETPOST('backtopage', 'alpha');
 
@@ -111,55 +105,45 @@ $importedDocumentId = 0;
 $detectedProtocol = '';
 $previewData = null;
 
-	if ($action == 'upload') {
-		// DEBUG: Logger les donn es de soumission (dans les logs Dolibarr, pas dans l'interface)
-		dol_syslog('manual_import: action=upload, FILES count=' . count($_FILES), LOG_DEBUG);
-		if (!empty($_FILES['einvoice_file'])) {
-			dol_syslog('manual_import: filename=' . $_FILES['einvoice_file']['name'] . ', error=' . $_FILES['einvoice_file']['error'], LOG_DEBUG);
+if ($action == 'upload') {
+
+	if (!empty($_FILES['einvoice_file']['name']) && $_FILES['einvoice_file']['error'] == 0) {
+		$uploadDir = $conf->einvoicing->dir_temp;
+		if (!is_dir($uploadDir)) {
+			dol_mkdir($uploadDir, einvoicingDataRoot($uploadDir));
 		}
 
-		if (!empty($_FILES['einvoice_file']['name']) && $_FILES['einvoice_file']['error'] == 0) {
-			$uploadDir = $conf->einvoicing->dir_temp;
-			if (!is_dir($uploadDir)) {
-				dol_mkdir($uploadDir, einvoicingDataRoot($uploadDir));
-			}
+		$originalFileName = $_FILES['einvoice_file']['name'];
+		$uploadFilePath = $uploadDir . '/manual_' . bin2hex(random_bytes(8)) . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $originalFileName);
 
-			$originalFileName = $_FILES['einvoice_file']['name'];
-			$uploadFilePath = $uploadDir . '/manual_' . bin2hex(random_bytes(8)) . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $originalFileName);
+		// Move uploaded file to temp directory
+		if (!move_uploaded_file($_FILES['einvoice_file']['tmp_name'], $uploadFilePath)) {
+			$errorMessages[] = $langs->trans("ErrorFailedToSaveUploadedFile");
+		} else {
+			try {
+				// Read file content
+				$fileContent = file_get_contents($uploadFilePath);
+				if (empty($fileContent)) {
+					$errorMessages[] = $langs->trans("ErrorEmptyFile");
+				} else {
+					dol_syslog('manual_import: File content read, detecting protocol...', LOG_DEBUG);
+					// Detect protocol from file content
+					$protocolManager = new ProtocolManager($db);
+					$detectedProtocolName = $protocolManager->detectProtocolFromContent($fileContent);
 
-			// Move uploaded file to temp directory
-			if (!move_uploaded_file($_FILES['einvoice_file']['tmp_name'], $uploadFilePath)) {
-				$errorMessages[] = $langs->trans("ErrorFailedToSaveUploadedFile");
-			} else {
-				dol_syslog('manual_import: File saved to temp, proceeding with parsing...', LOG_DEBUG);
-				try {
-					// Read file content
-					$fileContent = file_get_contents($uploadFilePath);
-
-					if (empty($fileContent)) {
-						$errorMessages[] = $langs->trans("ErrorEmptyFile");
+					if (empty($detectedProtocolName)) {
+						$errorMessages[] = $langs->trans("ErrorUnrecognizedEInvoiceFormat");
 					} else {
-						dol_syslog('manual_import: File content read, detecting protocol...', LOG_DEBUG);
-						// Detect protocol from file content
-						$protocolManager = new ProtocolManager($db);
-						$detectedProtocolName = $protocolManager->detectProtocolFromContent($fileContent);
+						dol_syslog('manual_import: Protocol detected: ' . $detectedProtocolName, LOG_DEBUG);
+						$detectedProtocol = $detectedProtocolName;							$protocol = $protocolManager->getProtocol($detectedProtocolName);
 
-						if (empty($detectedProtocolName)) {
-							$errorMessages[] = $langs->trans("ErrorUnrecognizedEInvoiceFormat");
+						if (empty($protocol)) {
+							$errorMessages[] = $langs->trans("ErrorProtocolNotEnabled", $detectedProtocolName);
 						} else {
-							dol_syslog('manual_import: Protocol detected: ' . $detectedProtocolName, LOG_DEBUG);
-							$detectedProtocol = $detectedProtocolName;
-							$protocol = $protocolManager->getProtocol($detectedProtocolName);
-
-							if (empty($protocol)) {
-								$errorMessages[] = $langs->trans("ErrorProtocolNotEnabled", $detectedProtocolName);
-							} else {
-								dol_syslog('manual_import: Protocol object obtained, creating invoice...', LOG_DEBUG);
-								// Try to create supplier invoice from the source file
-								$result = $protocol->createSupplierInvoiceFromSource($fileContent, null, 'MANUAL_' . date('YmdHis'));
+							// Try to create supplier invoice from the source file
+							$result = $protocol->createSupplierInvoiceFromSource($fileContent, null, 'MANUAL_' . date('YmdHis'));
 
 							if ($result['res'] >= 0) {
-								dol_syslog('manual_import: Invoice created successfully, res=' . $result['res'], LOG_DEBUG);
 								// Get the created invoice reference
 								if (!empty($result['res'])) {
 									$invoice = new FactureFournisseur($db);
@@ -188,7 +172,6 @@ $previewData = null;
 
 								$successMessages[] = $langs->trans("EInvoiceManualImportSuccess", $importedInvoiceRef ?: $langs->trans("Unknown"));
 							} else {
-								dol_syslog('manual_import: Invoice creation failed, res=' . $result['res'] . ', message=' . ($result['message'] ?? 'unknown'), LOG_ERR);
 								$errorMessages[] = $result['message'] ?? $langs->trans("ErrorFailedToImportEInvoice");
 								if (!empty($result['action'])) {
 									$errorMessages[] = $result['action'];
@@ -198,7 +181,6 @@ $previewData = null;
 					}
 				}
 			} catch (Exception $e) {
-					dol_syslog('manual_import: Exception during import: ' . $e->getMessage(), LOG_ERR);
 				$errorMessages[] = $langs->trans("Error", $e->getMessage());
 			} finally {
 				// Clean up the uploaded file
@@ -208,7 +190,6 @@ $previewData = null;
 			}
 		}
 	} else {
-		dol_syslog('manual_import: Upload error code=' . $_FILES['einvoice_file']['error'], LOG_ERR);
 		if (!empty($_FILES['einvoice_file']['error']) && $_FILES['einvoice_file']['error'] != 4) {
 			$errorMessages[] = $langs->trans("ErrorFileUpload", $_FILES['einvoice_file']['error']);
 		} else {
@@ -270,7 +251,7 @@ print '<form method="POST" action="' . $_SERVER['PHP_SELF'] . '" enctype="multip
 print '<input type="hidden" name="token" value="' . newToken() . '">';
 print '<input type="hidden" name="action" value="upload">';
 if (!empty($backtopage)) {
-	print '<input type="hidden" name="backtopage" value="' . dol_escape_html($backtopage) . '">';
+	print '<input type="hidden" name="backtopage" value="' . dol_escape_htmltag($backtopage) . '">';
 }
 
 print '<table class="noborder centpercent">';
