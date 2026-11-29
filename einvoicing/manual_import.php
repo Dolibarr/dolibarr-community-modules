@@ -106,7 +106,6 @@ $detectedProtocol = '';
 $previewData = null;
 
 if ($action == 'upload') {
-
 	if (!empty($_FILES['einvoice_file']['name']) && $_FILES['einvoice_file']['error'] == 0) {
 		$uploadDir = $conf->einvoicing->dir_temp;
 		if (!is_dir($uploadDir)) {
