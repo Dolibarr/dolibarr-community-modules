@@ -197,8 +197,12 @@ if ($action == 'confirm_retry' && $rowid > 0 && $permissiontowrite && $confirm =
 		$provider = $providerManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
 		if (!is_object($provider)) {
 			setEventMessages($langs->trans("NoActivePDPProvider"), null, 'errors');
+		} elseif ($provider->acquireSyncLock() === false) {
+			// The scheduled job or the Synchronize button is importing flows, maybe this one
+			setEventMessages($langs->trans("EInvoiceSyncAlreadyRunning"), null, 'warnings');
 		} else {
 			$syncres = $provider->syncFlow($object->flow_id, null);
+			$provider->releaseSyncLock();
 			if (is_array($syncres) && isset($syncres['res']) && $syncres['res'] >= 0) {
 				$object->resolveByFlowId($object->flow_id, $object->provider, $user);
 				setEventMessages($langs->trans("FlowSynchronizedAndResolved", $object->flow_id), null, 'mesgs');
@@ -322,8 +326,11 @@ if ($action == 'confirm_linkthirdparty' && $rowid > 0 && $permissiontowrite) {
 				$provider = $providerManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
 				if (!is_object($provider)) {
 					setEventMessages($langs->trans("ThirdpartyUpdatedButNoProvider", $soc->name), null, 'warnings');
+				} elseif ($provider->acquireSyncLock() === false) {
+					setEventMessages($langs->trans("EInvoiceSyncAlreadyRunning"), null, 'warnings');
 				} else {
 					$syncres = $provider->syncFlow($object->flow_id, null);
+					$provider->releaseSyncLock();
 					if (is_array($syncres) && isset($syncres['res']) && $syncres['res'] >= 0) {
 						$object->resolveByFlowId($object->flow_id, $object->provider, $user);
 						setEventMessages($langs->trans("ThirdpartyLinkedAndFlowSynchronized", $soc->name, $object->flow_id), null, 'mesgs');

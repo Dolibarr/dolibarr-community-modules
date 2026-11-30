@@ -776,14 +776,104 @@ abstract class AbstractPDPProvider
 	 */
 	protected function acquireRefreshLock($timeout = 10)
 	{
-		global $db;
+		return $this->acquireNamedLock($this->getOAuthServiceName().'_refresh', $timeout) === true;
+	}
 
-		$lockname = $this->getOAuthServiceName().'_refresh';
+	/**
+	 * Release the lock acquired by acquireRefreshLock().
+	 *
+	 * @return	void
+	 */
+	protected function releaseRefreshLock()
+	{
+		$this->releaseNamedLock($this->getOAuthServiceName().'_refresh');
+	}
+
+	/**
+	 * Name of the lock that serializes the synchronizations of flows of the current entity. MySQL lock
+	 * names are shared by the whole server, so the database name is part of it.
+	 *
+	 * @return	string
+	 */
+	protected function getSyncLockName()
+	{
+		global $conf;
+
+		return 'einvoicing_sync_'.md5((string) $this->db->database_name).'_'.((int) $conf->entity);
+	}
+
+	/**
+	 * Take the synchronization lock of the entity, without waiting. Hold it while flows are imported:
+	 * the cron job, the Synchronize button and the retry of a pending flow would import the same flow twice.
+	 *
+	 * @return	bool|null	True if taken, false if another request holds it, null if this driver has no lock
+	 */
+	public function acquireSyncLock()
+	{
+		return $this->acquireNamedLock($this->getSyncLockName(), 0);
+	}
+
+	/**
+	 * Release the lock taken by acquireSyncLock().
+	 *
+	 * @return	void
+	 */
+	public function releaseSyncLock()
+	{
+		$this->releaseNamedLock($this->getSyncLockName());
+	}
+
+	/**
+	 * Run syncFlows() under the synchronization lock of the entity. When another run holds it, return at
+	 * once with alreadyrunning = 1 and res = 1: that run imports the same flows.
+	 *
+	 * @param	int		$syncFromDate	Timestamp from which to start synchronization
+	 * @param	int		$limit			Maximum number of flows to synchronize. 0 means no limit.
+	 * @return	bool|array{res:int, messages:string[], alreadyrunning?:int, totalFlows?:?int, alreadyExist?:int, syncedFlows?:int, batchlimit?:int, actions?:array<string,array{actionurl:string,actioncode:string,action:string,businessmessage:string}>, details?:string[], errors?:string[]}	Same as syncFlows()
+	 */
+	public function syncFlowsLocked($syncFromDate = 0, $limit = 0)
+	{
+		global $langs;
+
+		$locked = $this->acquireSyncLock();
+		if ($locked === false) {
+			$langs->load('einvoicing@einvoicing');
+			dol_syslog(__METHOD__." Another synchronization is running, this one is skipped", LOG_WARNING, 0, "_einvoicing");
+
+			return array('res' => 1, 'alreadyrunning' => 1, 'messages' => array($langs->trans("EInvoiceSyncAlreadyRunning")),
+				'totalFlows' => null, 'alreadyExist' => 0, 'syncedFlows' => 0, 'batchlimit' => $limit);
+		}
+
+		try {
+			return $this->syncFlows($syncFromDate, $limit);
+		} finally {
+			if ($locked) {
+				$this->releaseSyncLock();
+			}
+		}
+	}
+
+	/**
+	 * Take a named lock shared by every request on this database, waiting at most $timeout seconds.
+	 *
+	 * Uses a named/advisory lock on MySQL/MariaDB (GET_LOCK) and PostgreSQL (pg_try_advisory_lock,
+	 * polled since Postgres advisory locks have no built-in timeout). Both are released automatically
+	 * if the holding connection dies, so a crashed process cannot leave the lock stuck forever. No
+	 * portable equivalent on other drivers (sqlite3): the caller goes on without it.
+	 *
+	 * @param	string	$lockname	Name of the lock (64 characters max on MySQL)
+	 * @param	int		$timeout	Max seconds to wait for the lock, 0 to try once
+	 * @return	bool|null			True if taken, false if still held by another request after the timeout,
+	 *								null if this driver has no lock or the lock query failed
+	 */
+	protected function acquireNamedLock($lockname, $timeout = 10)
+	{
+		global $db;
 
 		if ($db->type == 'mysqli') {
 			$resql = $db->query("SELECT GET_LOCK('".$db->escape($lockname)."', ".((int) $timeout).") as acquired");
 			if (!$resql) {
-				return false;
+				return null;
 			}
 
 			$obj = $db->fetch_object($resql);
@@ -796,33 +886,35 @@ abstract class AbstractPDPProvider
 			// timeout on Postgres advisory locks, so poll the non-blocking pg_try_advisory_lock() instead.
 			$lockkey = (int) crc32($lockname); // Fits an int8/bigint on any PHP build (32-bit CRC).
 			$deadline = time() + $timeout;
-			do {
+			$queried = false;
+			while (true) {
 				$resql = $db->query("SELECT pg_try_advisory_lock(".$lockkey.") as acquired");
 				if ($resql) {
+					$queried = true;
 					$obj = $db->fetch_object($resql);
 					if (!empty($obj) && ($obj->acquired === 't' || $obj->acquired == 1)) {
 						return true;
 					}
 				}
+				if (time() >= $deadline) {
+					return $queried ? false : null;
+				}
 				usleep(200000);
-			} while (time() < $deadline);
-
-			return false;
+			}
 		}
 
-		return false;
+		return null;
 	}
 
 	/**
-	 * Release the lock acquired by acquireRefreshLock().
+	 * Release a lock taken by acquireNamedLock().
 	 *
+	 * @param	string	$lockname	Name of the lock
 	 * @return	void
 	 */
-	protected function releaseRefreshLock()
+	protected function releaseNamedLock($lockname)
 	{
 		global $db;
-
-		$lockname = $this->getOAuthServiceName().'_refresh';
 
 		if ($db->type == 'mysqli') {
 			$db->query("SELECT RELEASE_LOCK('".$db->escape($lockname)."')");

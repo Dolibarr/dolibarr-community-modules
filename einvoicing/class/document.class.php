@@ -1543,8 +1543,8 @@ class Document extends CommonObject
 			$syncFromDate = $provider->getLastSyncDate(getDolGlobalInt('EINVOICING_SYNC_MARGIN_TIME_HOURS'));
 			$maxflows = self::getCronSyncBatchSize();
 
-			// Sync all flows
-			$sync_result = $provider->syncFlows($syncFromDate, $maxflows);
+			// Sync all flows, one run at a time: the Synchronize button may be running
+			$sync_result = $provider->syncFlowsLocked($syncFromDate, $maxflows);
 
 			if (!empty($sync_result['messages'])) {
 				$this->output = implode('<br>', $sync_result['messages']);

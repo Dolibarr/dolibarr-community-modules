@@ -355,4 +355,56 @@ class AbstractPDPProviderTest extends CommonClassTest
 		$this->assertNotSame(false, $decoded, 'What is stored of a binary payload can still be decoded');
 		$this->assertSame(substr($big, 0, strlen($decoded)), $decoded, 'It decodes to the beginning of the payload');
 	}
+
+	/**
+	 * A second connection stands for another request (the cron job while the Synchronize button runs):
+	 * syncFlowsLocked() skips its run while that request holds the lock, and runs once it is released.
+	 *
+	 * @return	void
+	 */
+	public function testSyncFlowsLockedSkipsAConcurrentRun()
+	{
+		global $db, $conf, $dolibarr_main_db_pass;
+
+		if (!in_array($db->type, array('mysqli', 'pgsql'))) {
+			$this->markTestSkipped('No named lock on the '.$db->type.' driver');
+		}
+		$other = getDoliDBInstance($conf->db->type, $conf->db->host, $conf->db->user, $dolibarr_main_db_pass, $conf->db->name, (int) $conf->db->port);
+		$this->assertTrue((bool) $other->connected, 'A second connection to the test database');
+
+		$provider = new TestPDPProvider($db);
+		$mine = $db;
+		$db = $other;
+		try {
+			$this->assertTrue($provider->acquireSyncLock(), 'The run in progress takes the lock');
+		} finally {
+			$db = $mine;
+		}
+		$this->assertFalse($provider->acquireSyncLock(), 'Another request cannot take it');
+
+		$result = $provider->syncFlowsLocked(0, 10);
+		$this->assertSame(1, $result['res'], 'A skipped run is not an error: the cron job does not fail');
+		$this->assertSame(1, $result['alreadyrunning'], 'A skipped run says why');
+		$this->assertSame(0, $result['syncedFlows'], 'A skipped run imports nothing');
+
+		$db = $other;
+		try {
+			$provider->releaseSyncLock();
+		} finally {
+			$db = $mine;
+		}
+
+		$result = $provider->syncFlowsLocked(0, 10);
+		$this->assertArrayNotHasKey('alreadyrunning', $result, 'Once the lock is free, the run goes on');
+
+		// GET_LOCK is re-entrant within a connection: check the release from the other one
+		$db = $other;
+		try {
+			$this->assertTrue($provider->acquireSyncLock(), 'syncFlowsLocked() released its lock');
+			$provider->releaseSyncLock();
+		} finally {
+			$db = $mine;
+		}
+		$other->close();
+	}
 }
