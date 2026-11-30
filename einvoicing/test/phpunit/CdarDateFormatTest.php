@@ -328,4 +328,45 @@ class CdarDateFormatTest extends CommonClassTest
 			}
 		}
 	}
+
+	/**
+	 * A status 211 sent with no date (by hand from the card) tells the day of the payment recorded on
+	 * the supplier invoice, not the day it is sent; a date given by the caller is kept.
+	 *
+	 * @return void
+	 */
+	public function testThePaymentDateDefaultsToThePaymentRecorded()
+	{
+		global $db, $conf;
+
+		require_once DOL_DOCUMENT_ROOT . '/fourn/class/fournisseur.facture.class.php';
+		$invoice = new FactureFournisseur($db);
+		$invoice->id = 990001284;
+
+		$resql = $db->query("SELECT id FROM " . $db->prefix() . "c_paiement ORDER BY id ASC LIMIT 1");
+		$mode = $db->fetch_object($resql);
+		$this->assertNotEmpty($mode, 'No payment mode in the base');
+		// Two payments, then a later line that moved nothing on the invoice: the latest that paid counts
+		foreach (array(array(2, 60), array(5, 40), array(20, 0)) as $line) {
+			$datep = $db->idate(dol_mktime(10, 0, 0, 9, $line[0], 2026));
+			$sql = "INSERT INTO " . $db->prefix() . "paiementfourn (entity, ref, datec, datep, amount, fk_paiement, fk_bank)";
+			$sql .= " VALUES (" . ((int) $conf->entity) . ", 'T1283-" . $line[0] . "', '" . $datep . "', '" . $datep . "', " . $line[1] . ", " . (int) $mode->id . ", 0)";
+			$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
+			$paymentId = (int) $db->last_insert_id($db->prefix() . "paiementfourn");
+			$sql = "INSERT INTO " . $db->prefix() . "paiementfourn_facturefourn (fk_paiementfourn, fk_facturefourn, amount) VALUES (" . $paymentId . ", " . $invoice->id . ", " . $line[1] . ")";
+			$this->assertNotFalse($db->query($sql), (string) $db->lasterror());
+		}
+
+		$handler = new CdarHandler($db);
+		$mpa = $handler->getPaymentSentCharacteristics($invoice, array('amount' => 100.0));
+		$this->assertSame('20260905', $mpa[0]['ValueDateTime'], 'no date given: the payment recorded');
+
+		$given = dol_mktime(10, 0, 0, 9, 8, 2026);
+		$mpa = $handler->getPaymentSentCharacteristics($invoice, array('amount' => 100.0, 'date' => $given));
+		$this->assertSame('20260908', $mpa[0]['ValueDateTime'], 'date given by the caller kept');
+
+		$invoice->id++;
+		$mpa = $handler->getPaymentSentCharacteristics($invoice, array('amount' => 100.0));
+		$this->assertSame(dol_print_date(dol_now(), '%Y%m%d'), $mpa[0]['ValueDateTime'], 'no payment: the day it is sent');
+	}
 }

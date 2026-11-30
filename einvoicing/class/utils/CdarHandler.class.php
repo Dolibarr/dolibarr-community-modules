@@ -598,7 +598,20 @@ class CdarHandler
 			return array();
 		}
 
-		$paidDate = empty($paymentData['date']) ? dol_now() : $paymentData['date'];
+		// Like the amount, the date defaults to the payments recorded on the invoice: the day the status is
+		// sent is not the day the money left (back-dated payment, reconciliation days later).
+		$paidDate = empty($paymentData['date']) ? 0 : (int) $paymentData['date'];
+		if (empty($paidDate) && !empty($object->id) && $object instanceof FactureFournisseur) {
+			// Payments only (fk_bank_line): old cores ignore $mode and list the credit notes used too
+			foreach ($object->getListOfPayments('', 0, 1) as $payment) {
+				if (isset($payment['fk_bank_line']) && (float) $payment['amount'] != 0) {
+					$paidDate = max($paidDate, (int) $this->db->jdate((string) $payment['date']));
+				}
+			}
+		}
+		if (empty($paidDate)) {
+			$paidDate = dol_now();
+		}
 
 		return array(
 			array(
