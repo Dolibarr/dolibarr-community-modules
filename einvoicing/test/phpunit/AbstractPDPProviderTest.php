@@ -371,6 +371,10 @@ class AbstractPDPProviderTest extends CommonClassTest
 		}
 		$other = getDoliDBInstance($conf->db->type, $conf->db->host, $conf->db->user, $dolibarr_main_db_pass, $conf->db->name, (int) $conf->db->port);
 		$this->assertTrue((bool) $other->connected, 'A second connection to the test database');
+		if ($other->db === $db->db) {
+			// pg_connect() of cores before 25 returns the link already open: no second session here
+			$this->markTestSkipped('This core shares one PostgreSQL link per process');
+		}
 
 		$provider = new TestPDPProvider($db);
 		$mine = $db;
