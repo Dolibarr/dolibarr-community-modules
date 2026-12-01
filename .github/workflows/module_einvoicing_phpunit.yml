@@ -43,6 +43,8 @@ env:
   FNFE_TAG: v1.4.0.04
   # Saxon-HE runs the compiled Schematron XSLT of that package.
   SAXON_VERSION: 10.9
+  # Checked after the download: a failed download is an error page, not the jar.
+  SAXON_SHA256: 491d8edf4ec811d15c2b2417b007218b9b938f15e4dfbad004025beb4e70e960
 
 jobs:
   # Which cores the suite runs on. What lands on main is run on all seven supported cores: the
@@ -218,13 +220,16 @@ jobs:
 
       - name: Fetch the FNFE rules and Saxon
         if: ${{ matrix.validate == 'yes' }}
+        # --fail: without it an error page is saved under the name of the file, and the failure only
+        # shows later, as "Invalid or corrupt jarfile" on every document.
         run: |
-          curl -sSL -o france-rfe.tar.gz \
+          curl --fail -sSL --retry 5 --retry-all-errors --retry-delay 5 -o france-rfe.tar.gz \
             "https://github.com/fnfempe/France_RFE/archive/refs/tags/${FNFE_TAG}.tar.gz"
           mkdir -p france-rfe
           tar xz -C france-rfe --strip-components=1 -f france-rfe.tar.gz
-          curl -sSL -o saxon.jar \
+          curl --fail -sSL --retry 5 --retry-all-errors --retry-delay 5 -o saxon.jar \
             "https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/${SAXON_VERSION}/Saxon-HE-${SAXON_VERSION}.jar"
+          echo "${SAXON_SHA256}  saxon.jar" | sha256sum --check --strict
           echo "FNFE_ROOT=${GITHUB_WORKSPACE}/france-rfe/FNFE_RFE_INVOICE" >> "$GITHUB_ENV"
           echo "SAXON_JAR=${GITHUB_WORKSPACE}/saxon.jar" >> "$GITHUB_ENV"
 
