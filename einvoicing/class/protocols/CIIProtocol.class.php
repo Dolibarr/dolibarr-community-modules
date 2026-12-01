@@ -1348,14 +1348,14 @@ class CIIProtocol extends AbstractProtocol
 				? DOL_URL_ROOT.'/fourn/facture/card.php?id='.$conflictingId
 				: DOL_URL_ROOT.'/fourn/facture/list.php?search_refsupplier='.urlencode($parsedHeader['documentno'] ?? '').'&socid='.(int) $socId;
 
-			$action = $langs->trans('FixTheAmountOrModifySupplierRef', $langs->transnoentitiesnoconv("EInvRefSupplierBill"), $parsedHeader['documentno'] ?? '', $langs->trans("Duplicate"));
+			$action = $langs->transnoentitiesnoconv('FixTheAmountOrModifySupplierRef', $langs->transnoentitiesnoconv("EInvRefSupplierBill"), dol_escape_htmltag((string) ($parsedHeader['documentno'] ?? '')), $langs->trans("Duplicate"));
 			$action .= ' <a class="butAction small smallpaddingimp nomarginleft" href="' . $modifyurl . '" target="_blank">';
 			$action .= '<i class="fas fa-pen"></i> ';
 			$action .= $langs->trans('ModifySupplierInvoice');
 			$action .= '</a>';
 
 			$message = $conflictingId > 0
-				? $langs->trans('SupplierInvoiceBadAmountDetail', $parsedHeader['documentno'] ?? '', price($conflictingTotal), price($announcedTotalTtc))
+				? $langs->transnoentitiesnoconv('SupplierInvoiceBadAmountDetail', dol_escape_htmltag((string) ($parsedHeader['documentno'] ?? '')), price($conflictingTotal), price($announcedTotalTtc))
 				: SupplierInvoiceHelper::refLookupErrorMessage($supplierInvoiceId, $parsedHeader['documentno'] ?? '', 'while checking whether it was already imported');
 
 			// Nothing is stored while the reference stays ambiguous, so the flow is postponed rather
@@ -1365,7 +1365,7 @@ class CIIProtocol extends AbstractProtocol
 				'res' => -1,
 				'postponeflow' => 1,
 				'message' => $message,
-				'businessmessage' => $langs->trans('SupplierInvoiceFoundButWithdifferentAmount', $parsedHeader['documentno'] ?? '', $parsedHeader['grandTotalAmount'] ?? 0),
+				'businessmessage' => $langs->transnoentitiesnoconv('SupplierInvoiceFoundButWithdifferentAmount', dol_escape_htmltag((string) ($parsedHeader['documentno'] ?? '')), $parsedHeader['grandTotalAmount'] ?? 0),
 				'actioncode' => 'SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT',
 				'actionurl' => 'none',
 				'actiondata' => array('supplierref' => $parsedHeader['documentno'], 'socid' => (int) $socId, 'expectedamount' => $announcedTotalTtc, 'existinginvoiceid' => $conflictingId, 'existingamount' => $conflictingTotal),

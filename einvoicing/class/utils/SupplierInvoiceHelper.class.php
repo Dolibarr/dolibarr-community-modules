@@ -1411,7 +1411,7 @@ class SupplierInvoiceHelper
 
 		$langs->loadLangs(array('bills', 'einvoicing@einvoicing'));
 
-		$action = $langs->trans('CheckTheSupplierInvoicesCarryingTheReference', $ref);
+		$action = $langs->transnoentitiesnoconv('CheckTheSupplierInvoicesCarryingTheReference', dol_escape_htmltag((string) $ref));
 		$action .= ' <a class="butAction small smallpaddingimp nomarginleft" href="' . DOL_URL_ROOT . '/fourn/facture/list.php?search_refsupplier=' . urlencode((string) $ref) . '&socid=' . $socId . '" target="_blank">';
 		$action .= '<i class="fas fa-search"></i> ';
 		$action .= $langs->trans('ModifySupplierInvoice');
@@ -1421,7 +1421,7 @@ class SupplierInvoiceHelper
 			'res' => -1,
 			'postponeflow' => 1,
 			'message' => self::refLookupErrorMessage($code, $ref, $context),
-			'businessmessage' => $langs->trans('CantResolveReferenceOfTheImportedInvoice', $documentno, (string) $ref),
+			'businessmessage' => $langs->transnoentitiesnoconv('CantResolveReferenceOfTheImportedInvoice', dol_escape_htmltag($documentno), dol_escape_htmltag((string) $ref)),
 			'actioncode' => 'LINKED_INVOICE_LOOKUP_FAILED',
 			'actionurl' => 'none',
 			'actiondata' => array('supplierref' => (string) $ref, 'linkedref' => $documentno, 'socid' => $socId),
