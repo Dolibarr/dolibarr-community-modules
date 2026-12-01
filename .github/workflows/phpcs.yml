@@ -63,7 +63,9 @@ jobs:
           # The three tools below parse PHP, they do not run it: an extension listed here only makes
           # the runner build an extension that no check ever loads.
           extensions: mbstring, xml
-          tools: php-parallel-lint/php-var-dump-check, parallel-lint, cs2pr, phpcs
+          tools: php-parallel-lint/php-var-dump-check, parallel-lint, phpcs
+      - name: Install cs2pr
+        uses: ./.github/actions/cs2pr
       - name: What the change touches
         id: changed
         uses: ./.github/actions/changed

@@ -1,0 +1,24 @@
+---
+name: Install cs2pr
+description: >
+  Installs cs2pr, which turns a checkstyle report into annotations on the pull request. setup-php
+  can install it too, but when the download of the release fails it keeps the body of the error as
+  the tool: cs2pr then becomes an XML page of the GitHub storage, and the step that reports the
+  results fails with a shell syntax error although the code under analysis is clean. Here the
+  download fails loudly, is retried, and the file is checked against its checksum before it is
+  installed.
+
+runs:
+  using: composite
+  steps:
+    - name: Download and check cs2pr
+      shell: bash
+      env:
+        CS2PR_VERSION: 1.8.6
+        CS2PR_SHA256: fc18fca10afd5fcea7d06f4b200fb017b91245391e7a697f0c3166a9dde324c2
+      run: |
+        curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 5 \
+          --output "$RUNNER_TEMP/cs2pr" \
+          "https://github.com/staabm/annotate-pull-request-from-checkstyle/releases/download/$CS2PR_VERSION/cs2pr"
+        echo "$CS2PR_SHA256  $RUNNER_TEMP/cs2pr" | sha256sum --check --strict
+        sudo install -m 0755 "$RUNNER_TEMP/cs2pr" /usr/local/bin/cs2pr

@@ -90,8 +90,10 @@ jobs:
           # so the PHP of the job has nothing to do with the PHP of the core.
           php-version: '8.3'
           coverage: none # disable xdebug, pcov
-          tools: cs2pr:1.8.6
           extensions: mbstring, intl, dom, simplexml, zip, curl
+
+      - name: Install cs2pr
+        uses: ./.github/actions/cs2pr
 
       # The pinned phar and the analysis cache. The cache is per core: PHPStan stores what it read
       # of the checkout it was pointed at.
