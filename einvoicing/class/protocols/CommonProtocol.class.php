@@ -791,7 +791,7 @@ trait CommonProtocol
 			$createUrl = DOL_URL_ROOT . '/societe/list.php?type=f&search_vat='.urlencode($vatnumber);
 			$createUrl .= '&backtopage=' . urlencode(dol_buildpath('/einvoicing/document_list.php', 1));
 
-			$action = $langs->trans('CheckSuppliersWithDuplicateCode', $vatnumber);
+			$action = $langs->transnoentitiesnoconv('CheckSuppliersWithDuplicateCode', dol_escape_htmltag($vatnumber));
 			$action .= '<a class="butAction small smallpaddingimp" href="' . dol_escape_htmltag($createUrl) . '" target="_blank">';
 			$action .= '<i class="fas fa-plus-circle"></i> ';
 			$action .= $langs->trans('CheckSuppliers');
@@ -799,7 +799,7 @@ trait CommonProtocol
 
 			return array(
 				'res' => -1,
-				'message' => $langs->trans("SuppliersWithDuplicateVATCode", $vatnumber),	// Can be a technical message. The business one is defined into the syncFlows() of the provider.
+				'message' => $langs->transnoentitiesnoconv("SuppliersWithDuplicateVATCode", dol_escape_htmltag($vatnumber)),	// Can be a technical message. The business one is defined into the syncFlows() of the provider.
 				'actioncode' => 'THIRDPARTY_DUPLICATE_VAT',
 				'action' => $action,
 				'actiondata' => array('thirdpartyid1' => ($found['candidates'][0] ?? 0), 'thirdpartyid2' => ($found['candidates'][1] ?? 0), 'vatnumber' => $vatnumber)
@@ -885,7 +885,7 @@ trait CommonProtocol
 				if ($invoiceName === '') {
 					$invoiceName = trim($sellerInfo['sellerTradingName'] ?? '');
 				}
-				$nameMismatchWarning = $langs->trans('EInvoiceSupplierNameMismatchWarning', $invoiceName, '{s1}');
+				$nameMismatchWarning = $langs->transnoentitiesnoconv('EInvoiceSupplierNameMismatchWarning', dol_escape_htmltag($invoiceName), '{s1}');
 				$nameMismatchWarning = str_replace('{s1}', $thirdparty->getNomUrl(0, '', 0, 1), $nameMismatchWarning);
 
 				dol_syslog(get_class($this) . '::_syncOrCreateThirdpartyFromEInvoiceSeller ' . $nameMismatchWarning, LOG_WARNING);
@@ -1011,7 +1011,7 @@ trait CommonProtocol
 				dol_syslog(get_class($this) . '::_syncOrCreateThirdpartyFromEInvoiceSeller Nothing to update on thirdparty: ' . $thirdpartyId);
 				return array(
 					'res' => $thirdpartyId,
-					'message' => 'Thirdparty ' . $thirdparty->name . ' found, nothing to update.' . ($nameMismatchWarning !== '' ? ' - ' . $nameMismatchWarning : '')
+					'message' => 'Thirdparty ' . dol_escape_htmltag($thirdparty->name) . ' found, nothing to update.' . ($nameMismatchWarning !== '' ? ' - ' . $nameMismatchWarning : '')
 				);
 			}
 
@@ -1042,7 +1042,7 @@ trait CommonProtocol
 						$thirdparty = $plainthirdparty;
 						$result = $resultwithoutcompletion;
 
-						$completionWarning = $langs->trans('EInvoiceThirdpartyNotCompletedWarning', '{s1}', $completionError);
+						$completionWarning = $langs->transnoentitiesnoconv('EInvoiceThirdpartyNotCompletedWarning', '{s1}', dol_escape_htmltag($completionError));
 						$completionWarning = str_replace('{s1}', $thirdparty->getNomUrl(0, '', 0, 1), $completionWarning);
 
 						dol_syslog(get_class($this) . '::_syncOrCreateThirdpartyFromEInvoiceSeller Thirdparty ' . $thirdpartyId . ' kept as it is, its completion from the document was refused: ' . $completionError, LOG_WARNING);
@@ -1065,7 +1065,7 @@ trait CommonProtocol
 					$createUrl = DOL_URL_ROOT . '/societe/list.php?type=f&search_supplier_code='.urlencode($thirdparty->code_fournisseur);
 					$createUrl .= '&backtopage=' . urlencode(dol_buildpath('/einvoicing/document_list.php', 1));
 
-					$action = $langs->trans('CheckSuppliersWithDuplicateCode', $thirdparty->code_fournisseur);
+					$action = $langs->transnoentitiesnoconv('CheckSuppliersWithDuplicateCode', dol_escape_htmltag($thirdparty->code_fournisseur));
 					$action .= '<a class="butAction small smallpaddingimp" href="' . dol_escape_htmltag($createUrl) . '" target="_blank">';
 					$action .= '<i class="fas fa-plus-circle"></i> ';
 					$action .= $langs->trans('CheckSuppliers');
@@ -1073,7 +1073,7 @@ trait CommonProtocol
 
 					return array(
 						'res' => -1,
-						'message' => $langs->trans("SuppliersWithDuplicateCode", $thirdparty->code_fournisseur),	// Can be a technical message. The business one is defined into the syncFlows() of the provider.
+						'message' => $langs->transnoentitiesnoconv("SuppliersWithDuplicateCode", dol_escape_htmltag($thirdparty->code_fournisseur)),	// Can be a technical message. The business one is defined into the syncFlows() of the provider.
 						'actioncode' => 'THIRDPARTY_DUPLICATE_SUPPLIER_CODE',
 						'actionurl' => $createUrl,
 						'action' => $action,
@@ -1092,7 +1092,7 @@ trait CommonProtocol
 				dol_syslog(get_class($this) . '::_syncOrCreateThirdpartyFromEInvoiceSeller Updated thirdparty: ' . $thirdpartyId);
 				return array(
 					'res' => $thirdpartyId,
-					'message' => 'Thirdparty ' . $thirdparty->name . ' updated successfully.' . ($nameMismatchWarning !== '' ? ' - ' . $nameMismatchWarning : '') . ($completionWarning !== '' ? ' - ' . $completionWarning : '')
+					'message' => 'Thirdparty ' . dol_escape_htmltag($thirdparty->name) . ' updated successfully.' . ($nameMismatchWarning !== '' ? ' - ' . $nameMismatchWarning : '') . ($completionWarning !== '' ? ' - ' . $completionWarning : '')
 				);
 			}
 		}
@@ -1148,7 +1148,7 @@ trait CommonProtocol
 				$einvoicing->insertOrUpdateExtLink($thirdpartyId, $thirdparty->element, $flowId);
 
 				dol_syslog(get_class($this) . '::_syncOrCreateThirdpartyFromEInvoiceSeller Created new thirdparty: ' . $thirdpartyId);
-				return array('res' => $thirdpartyId, 'message' => 'Thirdparty ' . $thirdparty->name . ' created successfully');
+				return array('res' => $thirdpartyId, 'message' => 'Thirdparty ' . dol_escape_htmltag($thirdparty->name) . ' created successfully');
 			} else {
 				dol_syslog(get_class($this) . '::_syncOrCreateThirdpartyFromEInvoiceSeller Error creating thirdparty: ' . $thirdparty->error, LOG_ERR);
 				return array('res' => -1, 'message' => 'Thirdparty creation error: ' . dol_escape_htmltag(implode("\n", $thirdparty->errors)));
@@ -1234,15 +1234,17 @@ trait CommonProtocol
 			// index 0 - so the vendor name never made it there.
 			$actiondata = [];
 			if (!empty($sellername)) {
-				$errorDetails['name'] = $langs->trans("Supplier").': ' . $sellername;
+				// The sender of the e-invoice controls these values: escape them, the message is HTML and reaches
+				// the synchronization panel, the call log and the job output.
+				$errorDetails['name'] = $langs->trans("Supplier").': ' . dol_escape_htmltag($sellername);
 				$actiondata['name'] = $sellername;
 			}
 			if (!empty($selleremail)) {
-				$errorDetails['email'] = $langs->trans("Email").': ' . $selleremail;
+				$errorDetails['email'] = $langs->trans("Email").': ' . dol_escape_htmltag($selleremail);
 				$actiondata['email'] = $selleremail;
 			}
 			if (!empty($sellervat)) {
-				$errorDetails['vatnumber'] = $langs->trans("VATIntra").': ' . $sellervat;
+				$errorDetails['vatnumber'] = $langs->trans("VATIntra").': ' . dol_escape_htmltag($sellervat);
 				$actiondata['vatnumber'] = $sellervat;
 			}
 			if (!empty($sellerInfo['sellerGlobalIds']) && is_array($sellerInfo['sellerGlobalIds'])) {
@@ -1250,7 +1252,7 @@ trait CommonProtocol
 					if (!empty($globalId)) {
 						$idprofField = $this->_mapGlobalIdSchemeToIdprof($idScheme, $sellerCountryCode, $globalId);
 						if (!empty($idprofField)) {
-							$errorDetails[$idprofField] = $langs->trans($idprofField).': ' . $globalId;
+							$errorDetails[$idprofField] = $langs->trans($idprofField).': ' . dol_escape_htmltag((string) $globalId);
 							$actiondata[$idprofField] = $globalId;
 						}
 					}
@@ -1822,22 +1824,24 @@ trait CommonProtocol
 			$allactiondata = [];
 
 			if ($prodRef !== '') {
-				$errorDetails[] = 'Ref: '.$prodRef;
+				// The sender of the e-invoice controls these values: escape them, the message is HTML and
+				// reaches the synchronization panel, the call log and the job output.
+				$errorDetails[] = 'Ref: '.dol_escape_htmltag($prodRef);
 
 				$createParams['ref'] = 'EI-' . dol_sanitizeFileName($prodSupplierRef !== '' ? $prodSupplierRef : uniqid());
 
 				$createParams['ref_ext'] = $prodRef;
 			}
 			if (!empty($vendorId)) {
-				$errorDetails[] = 'Vendor id: ' . $vendorId;
+				$errorDetails[] = 'Vendor id: ' . ((int) $vendorId);
 				$createParams['socid'] = $vendorId;							// TODO Dolibarr must be able to handle this parameter
 			}
 			if ($prodSupplierRef !== '') {
-				$errorDetails[] = 'Supplier ref: ' . $prodSupplierRef;
+				$errorDetails[] = 'Supplier ref: '.dol_escape_htmltag($prodSupplierRef);
 				$createParams['supplierref'] = $prodSupplierRef;			// TODO Dolibarr must be able to handle this parameter
 			}
 			if (!empty($prodName)) {
-				$errorDetails[] = $langs->trans("Name").': ' . $prodName;
+				$errorDetails[] = $langs->trans("Name").': ' . dol_escape_htmltag($prodName);
 				$createParams['label'] = $prodName;
 			}
 			if (!empty($prodDesc)) {

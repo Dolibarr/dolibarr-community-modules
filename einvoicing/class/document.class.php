@@ -30,6 +30,8 @@ require_once DOL_DOCUMENT_ROOT.'/core/class/commonobject.class.php';
 // getNomUrl() calls dolPrintHTMLForAttribute(), added to the core in Dolibarr 19: the backport is loaded here
 // because a caller outside this module has no reason to know this class needs it.
 require_once __DIR__ . '/../compat/functions.lib.php';
+// showOutputField() needs einvoicingSafeMessageHtml() for the stored fields that carry received values
+require_once __DIR__ . '/../lib/einvoicing.lib.php';
 //require_once DOL_DOCUMENT_ROOT . '/societe/class/societe.class.php';
 //require_once DOL_DOCUMENT_ROOT . '/product/class/product.class.php';
 
@@ -1244,6 +1246,12 @@ class Document extends CommonObject
 	{
 		if ($key === 'tracking_idref') {
 			return $this->getElementNomUrl();
+		}
+		// These fields store text read from a received e-invoice (lifecycle and acknowledgement data, and
+		// the recap the list page builds from them): keep only the plain line and bold tags, escape the
+		// rest, so a row stored before the source escaping was added is rendered inert as well.
+		if (in_array($key, array('recap', 'cdar_lifecycle_label', 'cdar_reason_desc', 'cdar_reason_detail', 'ack_status', 'ack_reason_code', 'ack_info'))) {
+			$value = einvoicingSafeMessageHtml((string) $value);
 		}
 
 		return parent::showOutputField($val, $key, $value, $moreparam, $keysuffix, $keyprefix, $morecss);
