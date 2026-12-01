@@ -24,6 +24,7 @@
  */
 
 require_once __DIR__ . '/../../lib/einvoicing.lib.php';	// removeAllSpaces(), used to normalize an electronic address
+require_once __DIR__ . '/ReceivedXmlLoader.class.php';
 require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php';	// @phpstan-ignore requireOnce.fileNotFound (PHPStan takes DOL_DOCUMENT_ROOT from install/inc.php of the core, where it is '..')
 
 
@@ -177,7 +178,8 @@ class CdarHandler
 	 */
 	public function readFromString($xmlString)
 	{
-		$xml = simplexml_load_string($xmlString);
+		$xmlDoc = ReceivedXmlLoader::loadString($xmlString, __METHOD__);
+		$xml = ($xmlDoc->documentElement === null) ? false : @simplexml_import_dom($xmlDoc);
 		if ($xml === false) {
 			throw new Exception("Error parsing XML string");
 		}
@@ -658,7 +660,8 @@ class CdarHandler
 			return $identity;
 		}
 
-		$xml = @simplexml_load_string($xmlData);
+		$xmlDoc = ReceivedXmlLoader::loadString($xmlData, __METHOD__);
+		$xml = ($xmlDoc->documentElement === null) ? false : @simplexml_import_dom($xmlDoc);
 		if ($xml === false) {
 			dol_syslog(__METHOD__ . ' the e-invoice stored for supplier invoice id ' . $object->id . ' is not parsable XML', LOG_WARNING);
 			return $identity;
