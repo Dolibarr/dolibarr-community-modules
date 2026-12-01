@@ -201,7 +201,9 @@ if ($action == 'confirm_retry' && $rowid > 0 && $permissiontowrite && $confirm =
 		} else {
 			$syncres = $provider->syncFlow($object->flow_id, null);
 			if (is_array($syncres) && isset($syncres['res']) && $syncres['res'] >= 0) {
-				$object->resolveByFlowId($object->flow_id, $object->provider, $user);
+				// Keep the link to the supplier invoice booked on the flow's document, as the scheduled sync does.
+				$elementId = $provider->findSupplierInvoiceByFlowId((string) $object->flow_id);
+				$object->resolveByFlowId($object->flow_id, $object->provider, $user, ($elementId > 0 ? 'invoice_supplier' : ''), $elementId);
 				setEventMessages($langs->trans("FlowSynchronizedAndResolved", $object->flow_id), null, 'mesgs');
 			} else {
 				// Still needs a manual action: refresh the queued row (attempt counter, last message).
@@ -326,7 +328,8 @@ if ($action == 'confirm_linkthirdparty' && $rowid > 0 && $permissiontowrite) {
 				} else {
 					$syncres = $provider->syncFlow($object->flow_id, null);
 					if (is_array($syncres) && isset($syncres['res']) && $syncres['res'] >= 0) {
-						$object->resolveByFlowId($object->flow_id, $object->provider, $user);
+						$elementId = $provider->findSupplierInvoiceByFlowId((string) $object->flow_id);
+						$object->resolveByFlowId($object->flow_id, $object->provider, $user, ($elementId > 0 ? 'invoice_supplier' : ''), $elementId);
 						setEventMessages($langs->trans("ThirdpartyLinkedAndFlowSynchronized", $soc->name, $object->flow_id), null, 'mesgs');
 					} else {
 						$stillmsg = (is_array($syncres) && !empty($syncres['message'])) ? $syncres['message'] : '';
