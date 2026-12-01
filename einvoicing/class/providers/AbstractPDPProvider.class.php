@@ -1537,7 +1537,7 @@ abstract class AbstractPDPProvider
 
 		if ($supplierInvoiceId <= 0 && $vendorReference === '') {
 			dol_syslog(__METHOD__ . " FlowId " . $flowId . " carries no IssuerAssignedID, nothing to attach the status to", LOG_WARNING);
-			return array('res' => 0, 'message' => "FlowId " . dol_escape_htmltag((string) $flowId) . " - Vendor lifecycle status with no invoice reference");
+			return array('res' => 0, 'message' => "FlowId " . $flowId . " - Vendor lifecycle status with no invoice reference");
 		}
 
 		if ($supplierInvoiceId <= 0 && $vendorReference !== '') {
@@ -1545,7 +1545,7 @@ abstract class AbstractPDPProvider
 		}
 		if ($supplierInvoiceId <= 0) {
 			dol_syslog(__METHOD__ . " No supplier invoice found for vendor reference " . $vendorReference . " (vendor " . $vendorLegalId . "), flowId " . $flowId, LOG_WARNING);
-			return array('res' => 0, 'message' => "FlowId " . dol_escape_htmltag((string) $flowId) . " - No supplier invoice matching the vendor reference " . dol_escape_htmltag((string) $vendorReference));
+			return array('res' => 0, 'message' => "FlowId " . $flowId . " - No supplier invoice matching the vendor reference " . $vendorReference);
 		}
 
 		$supplierInvoice = new FactureFournisseur($this->db);

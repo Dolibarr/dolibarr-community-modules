@@ -78,7 +78,6 @@ include_once DOL_DOCUMENT_ROOT.'/fourn/class/fournisseur.product.class.php';
 include_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
 include_once __DIR__.'/class/providers/PDPProviderManager.class.php';
 include_once __DIR__.'/class/protocols/ProtocolManager.class.php';
-include_once __DIR__.'/lib/einvoicing.lib.php';
 include_once __DIR__.'/class/document.class.php';
 include_once __DIR__.'/class/einvoicing.class.php';
 
@@ -465,10 +464,7 @@ if (!empty($parsedLines)) {
 			} else {
 				print '<span class="opacitymedium">'.$langs->trans("Product").' #'.((int) $matchresults[$idx]['res']).'</span>';
 			}
-			// The message can carry values read from the received e-invoice: keep only the line and bold
-		// tags and escape the rest, and pass the title already escaped ($noencodehtmltext = 1) because
-		// the core tooltip library renders its content back as HTML.
-		print ' '.$form->textwithpicto('', einvoicingHtmlForAttribute($matchresults[$idx]['message']), 1, 'help', '', 1);
+			print ' '.$form->textwithpicto('', $matchresults[$idx]['message'], 1, 'help');
 		} elseif ($socid <= 0) {
 			print '<span class="opacitymedium">'.$langs->trans("SelectTheSupplierOfThisFlow").'</span>';
 		} else {

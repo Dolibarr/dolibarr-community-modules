@@ -1115,7 +1115,7 @@ if ($action == 'confirm_sync' && getDolGlobalString('EINVOICING_PDP') && $confir
 			print '<br>';
 			if (empty($sync_result['actions'])) {
 				// No business error, so technical error. We show all technical data we have
-				print '<small>'.$langs->trans("TechnicalInformation").' : '.implode("<br>", array_map('einvoicingSafeMessageHtml', $sync_result['details'])).'</small>';
+				print '<small>'.$langs->trans("TechnicalInformation").' : '.implode("<br>", $sync_result['details']).'</small>';
 			} else {
 				// Business error, so we show only the first technical data
 				$tmpi = 0;
