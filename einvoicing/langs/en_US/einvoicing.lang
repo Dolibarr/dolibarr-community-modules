@@ -576,6 +576,7 @@ EInvoiceReimportLifecycle=Import this lifecycle flow again
 EInvoiceReimportLifecycleConfirm=The lifecycle status %s will be read again from the Access Point and attached to the supplier invoice it refers to, if it can be found now. Its status is then recorded on that invoice. Nothing is sent to the Access Point.
 EInvoiceReimportLifecycleAlreadyApplied=This lifecycle status is already attached to a supplier invoice.
 EInvoiceReimportLifecycleNotAttached=The lifecycle status could still not be attached to a supplier invoice.
+EInvoiceReimportSyncRunning=A synchronization of flows is running: try the import again in a moment.
 EInvoiceBuyerOrderReferenceHelp=Order reference (BT-13) carried by the received e-invoice. It is kept as sent by the supplier, whether or not it matched a purchase order in Dolibarr.
 EInvoicePayeeAccount=Payment account announced by the e-invoice
 EInvoicePayeeAccountHelp=Bank account (BT-84, BT-85 and BT-86) the received e-invoice says it must be paid to. It is never recorded on the vendor by the import: a bank account announced by an incoming document is also what an invoice fraud carries, so it is only shown here and compared with the payment information of the vendor.
