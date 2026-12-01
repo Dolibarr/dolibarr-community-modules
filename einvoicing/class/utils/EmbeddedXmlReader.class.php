@@ -24,6 +24,8 @@
  * \brief   Read the CTC-FR specific nodes of an embedded Factur-X XML.
  */
 
+require_once __DIR__ . '/ReceivedXmlLoader.class.php';
+
 
 /**
  * EmbeddedXmlReader
@@ -68,9 +70,7 @@ class EmbeddedXmlReader
 			return $additionalRefDocs;
 		}
 
-		$dom = new \DOMDocument();
-
-		$dom->loadXML($this->embeddedXml);
+		$dom = ReceivedXmlLoader::loadString($this->embeddedXml, __METHOD__);
 
 		$xpath = new \DOMXPath($dom);
 		$xpath->registerNamespace('ram', 'urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100');
