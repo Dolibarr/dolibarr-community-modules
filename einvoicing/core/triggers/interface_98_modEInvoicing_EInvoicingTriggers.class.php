@@ -569,7 +569,8 @@ class InterfaceEInvoicingTriggers extends DolibarrTriggers
 						$PDPManager = new PDPProviderManager($this->db);
 						$provider = $PDPManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
 
-						$result = $provider->sendStatusMessage($object, EInvoicing::STATUS_PAYMENT_SENT, '', array('amount' => $paidAmount, 'date' => dol_now()));
+						// No date: the CDAR takes the day of the payment, not the moment this trigger runs
+						$result = $provider->sendStatusMessage($object, EInvoicing::STATUS_PAYMENT_SENT, '', array('amount' => $paidAmount));
 
 						if ($result['res'] > 0) {
 							setEventMessage($langs->trans("ModuleEInvoicingName").' : '.$langs->trans('EInvStatus211PaymentTransmitted'), 'mesgs');
