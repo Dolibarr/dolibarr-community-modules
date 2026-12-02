@@ -710,6 +710,35 @@ class Document extends CommonObject
 			}
 		}
 
+		// Under the synchronization lock: two reimports of this document at the same time would rebuild
+		// the same draft in parallel and leave its lines in it twice.
+		$locked = $provider->acquireSyncLock();
+		if ($locked === false) {
+			return array('res' => -1, 'message' => $langs->trans('EInvoiceReimportSyncRunning'));
+		}
+		try {
+			return $this->reimportFlow($provider, $draftId, $isLifecycleStatus, $user);
+		} finally {
+			if ($locked) {
+				$provider->releaseSyncLock();
+			}
+		}
+	}
+
+	/**
+	 * Import the flow of this document again and move the record it writes onto this line. Part of
+	 * reimport(), run under the synchronization lock.
+	 *
+	 * @param	AbstractPDPProvider	$provider			Active provider
+	 * @param	int					$draftId			Draft to rebuild, 0 to import as a new invoice
+	 * @param	bool				$isLifecycleStatus	True for a received lifecycle status
+	 * @param	User				$user				User asking for the import
+	 * @return	array{res:int,message:string}			res > 0 is the id of the supplier invoice
+	 */
+	private function reimportFlow($provider, $draftId, $isLifecycleStatus, User $user)
+	{
+		global $langs;
+
 		AbstractProtocol::$rebuildSupplierInvoiceId = $draftId;
 		try {
 			$res = $provider->syncFlow($this->flow_id);
@@ -1551,8 +1580,8 @@ class Document extends CommonObject
 			$syncFromDate = $provider->getLastSyncDate(getDolGlobalInt('EINVOICING_SYNC_MARGIN_TIME_HOURS'));
 			$maxflows = self::getCronSyncBatchSize();
 
-			// Sync all flows
-			$sync_result = $provider->syncFlows($syncFromDate, $maxflows);
+			// Sync all flows, one run at a time: the Synchronize button may be running
+			$sync_result = $provider->syncFlowsLocked($syncFromDate, $maxflows);
 
 			if (!empty($sync_result['messages'])) {
 				$this->output = implode('<br>', $sync_result['messages']);
