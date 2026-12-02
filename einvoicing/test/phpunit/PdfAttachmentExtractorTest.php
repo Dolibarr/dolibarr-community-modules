@@ -225,6 +225,60 @@ class PdfAttachmentExtractorTest extends CommonClassTest
 	}
 
 	/**
+	 * The sample, with the last bytes of its embedded invoice stream blanked: the file keeps its offsets.
+	 *
+	 * @param	int			$bytes			Number of bytes blanked at the end of the stream
+	 * @return	string						Content of the altered sample
+	 */
+	private function sampleWithStreamEndBlanked($bytes)
+	{
+		$content = (string) file_get_contents($this->facturxSample());
+		$this->assertSame(1, preg_match('/\/Type\s*\/EmbeddedFile\s*\/Length\s+(\d+).*?stream\r?\n/s', $content, $match, PREG_OFFSET_CAPTURE), 'The sample has no embedded invoice stream');
+		$end = $match[0][1] + strlen($match[0][0]) + (int) $match[1][0];
+
+		return substr_replace($content, str_repeat(' ', $bytes), $end - $bytes, $bytes);
+	}
+
+	/**
+	 * An invoice stream whose closing Adler-32 checksum is damaged is still read.
+	 *
+	 * @return	void
+	 */
+	public function testAStreamWithADamagedChecksumIsRead()
+	{
+		$expected = PdfAttachmentExtractor::getInvoiceXmlFromFile($this->facturxSample());
+
+		$this->assertSame($expected, PdfAttachmentExtractor::getInvoiceXmlFromContent($this->sampleWithStreamEndBlanked(4)));
+	}
+
+	/**
+	 * A stream that ends without its Adler-32 checksum, as PDFsharp writes it, is inflated.
+	 *
+	 * @return	void
+	 */
+	public function testAStreamWithoutItsChecksumIsInflated()
+	{
+		$xml = '<rsm:CrossIndustryInvoice/>';
+		$inflate = new ReflectionMethod(PdfAttachmentExtractor::class, 'inflate');
+		$inflate->setAccessible(true);
+
+		$this->assertSame($xml, $inflate->invoke($this->objectReader(), substr(gzcompress($xml), 0, -4)));
+	}
+
+	/**
+	 * An invoice stream cut before the end of its deflate data is still refused.
+	 *
+	 * @return	void
+	 */
+	public function testATruncatedStreamIsRefused()
+	{
+		$this->expectException(Exception::class);
+		$this->expectExceptionMessage('FlateDecode stream cannot be inflated');
+
+		PdfAttachmentExtractor::getInvoiceXmlFromContent($this->sampleWithStreamEndBlanked(40));
+	}
+
+	/**
 	 * What all of the above is for: reading a received Factur-X pulls no composer library, so it
 	 * cannot be stopped by the PHP those libraries ask for.
 	 *

@@ -374,13 +374,33 @@ class PdfAttachmentExtractor extends tcpdi_parser
 			if ($filter === 'Crypt' || !in_array($filter, $available)) {
 				return null;							// an encrypted or exotic stream is not ours to read
 			}
-			$stream = TCPDF_FILTERS::decodeFilter($filter, $stream);
+			$stream = ($filter === 'FlateDecode') ? $this->inflate($stream) : TCPDF_FILTERS::decodeFilter($filter, $stream);
 			if (!is_string($stream)) {
 				return null;
 			}
 		}
 
 		return $stream;
+	}
+
+	/**
+	 * Undo FlateDecode, also when the closing Adler-32 checksum is missing (PDFsharp) or wrong, as PDF readers allow.
+	 * The deflate data must still reach its end: a truncated stream stays refused.
+	 *
+	 * @param	string		$stream			Raw stream
+	 * @return	string						Decoded content
+	 */
+	private function inflate($stream)
+	{
+		$decoded = @gzuncompress($stream);
+		if ($decoded === false) {
+			$decoded = @gzinflate(substr($stream, 2));
+		}
+		if ($decoded === false) {
+			$this->Error('FlateDecode stream cannot be inflated');
+		}
+
+		return $decoded;
 	}
 
 	/**
