@@ -831,8 +831,9 @@ class CIIProtocol extends AbstractProtocol
 					$supplierInvoice->lines[$i]->subprice,
 					// Casting to (float) here used to drop everything from the first non-numeric character
 					// on, silently discarding the vat_src_code suffix updateline() parses out with
-					// preg_match('/\((.*)\)/') (fournisseur.facture.class.php). Kept as a string, like the
-					// core's own convention and the other callers of updateline() in this file (e.g. line 5265).
+					// preg_match('/\((.*)\)/') (fournisseur.facture.class.php). The core takes $vatrate as a
+					// plain untyped argument for this reason; only the phan stub narrows it to float.
+					/** @phan-suppress-next-line PhanTypeMismatchArgument */
 					$supplierInvoice->lines[$i]->tva_tx.($supplierInvoice->lines[$i]->vat_src_code ? ' ('.$supplierInvoice->lines[$i]->vat_src_code.')' : ''),
 					$supplierInvoice->lines[$i]->localtax1_tx,
 					$supplierInvoice->lines[$i]->localtax2_tx,
