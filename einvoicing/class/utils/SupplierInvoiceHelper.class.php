@@ -636,7 +636,9 @@ class SupplierInvoiceHelper
 
 			$vatByRate[$rate]['vat_basis_amount'] += $line->total_ht;
 			$vatByRate[$rate]['vat_amount'] += $line->total_tva;
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
 			$vatByRate[$rate]['by_category'][$category]['vat_basis_amount'] += $line->total_ht;
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
 			$vatByRate[$rate]['by_category'][$category]['vat_amount'] += $line->total_tva;
 		}
 		return $vatByRate;
