@@ -829,7 +829,11 @@ class CIIProtocol extends AbstractProtocol
 					/** @phan-suppress-next-line PhanDeprecatedProperty */
 					$supplierInvoice->lines[$i]->desc ? $supplierInvoice->lines[$i]->desc : $supplierInvoice->lines[$i]->description,
 					$supplierInvoice->lines[$i]->subprice,
-					(float) ($supplierInvoice->lines[$i]->tva_tx.($supplierInvoice->lines[$i]->vat_src_code ? ' ('.$supplierInvoice->lines[$i]->vat_src_code.')' : '')),
+					// Casting to (float) here used to drop everything from the first non-numeric character
+					// on, silently discarding the vat_src_code suffix updateline() parses out with
+					// preg_match('/\((.*)\)/') (fournisseur.facture.class.php). Kept as a string, like the
+					// core's own convention and the other callers of updateline() in this file (e.g. line 5265).
+					$supplierInvoice->lines[$i]->tva_tx.($supplierInvoice->lines[$i]->vat_src_code ? ' ('.$supplierInvoice->lines[$i]->vat_src_code.')' : ''),
 					$supplierInvoice->lines[$i]->localtax1_tx,
 					$supplierInvoice->lines[$i]->localtax2_tx,
 					$supplierInvoice->lines[$i]->qty,
@@ -1966,6 +1970,10 @@ class CIIProtocol extends AbstractProtocol
 			$line->qty = (float) $parsedLine['billedquantity'];
 			$line->subprice = $line->subprice ?? $this->resolveLineUnitPrice($parsedLine);
 			$line->tva_tx = (float) $parsedLine['rateApplicablePercent'];
+			// BT-151 (categoryCode) tells apart two groups sharing a rate - typically E (exempt) and O (out of
+			// scope), both at 0% - that would otherwise merge into one basis the comparison cannot split back
+			// (issue: two 0% breakdown groups compared against their merged Dolibarr total).
+			$line->vat_src_code = trim((string) ($parsedLine['categoryCode'] ?? ''));
 			$line->total_ht = (float) $parsedLine['lineTotalAmount'];
 			$line->total_tva = $parsedLine['calculatedAmount'] ?? 0;
 			$line->total_ttc = $parsedLine['lineTotalAmount'] + ($parsedLine['calculatedAmount'] ?? 0);
