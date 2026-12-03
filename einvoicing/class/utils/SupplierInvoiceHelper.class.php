@@ -345,16 +345,14 @@ class SupplierInvoiceHelper
 			$details['total_ht'] = $sign * $details['total_ht'];
 			$details['total_ttc'] = $sign * $details['total_ttc'];
 			$details['total_tva'] = $sign * $details['total_tva'];
-			foreach ($details['vat_by_rate'] as &$rateDetails) {
-				$rateDetails['vat_amount'] = $sign * $rateDetails['vat_amount'];
-				$rateDetails['vat_basis_amount'] = $sign * $rateDetails['vat_basis_amount'];
-				foreach ($rateDetails['by_category'] as &$categoryDetails) {
-					$categoryDetails['vat_amount'] = $sign * $categoryDetails['vat_amount'];
-					$categoryDetails['vat_basis_amount'] = $sign * $categoryDetails['vat_basis_amount'];
+			foreach ($details['vat_by_rate'] as $rate => $rateDetails) {
+				$details['vat_by_rate'][$rate]['vat_amount'] = $sign * $rateDetails['vat_amount'];
+				$details['vat_by_rate'][$rate]['vat_basis_amount'] = $sign * $rateDetails['vat_basis_amount'];
+				foreach ($rateDetails['by_category'] as $category => $categoryDetails) {
+					$details['vat_by_rate'][$rate]['by_category'][$category]['vat_amount'] = $sign * $categoryDetails['vat_amount'];
+					$details['vat_by_rate'][$rate]['by_category'][$category]['vat_basis_amount'] = $sign * $categoryDetails['vat_basis_amount'];
 				}
-				unset($categoryDetails);
 			}
-			unset($rateDetails);
 
 			// VAT excl. and VAT incl. totals. Both are confronted with what the invoice is expected to
 			// carry rather than with BT-109 and BT-112 alone: a document carrying BT-114 is imported with
@@ -509,22 +507,19 @@ class SupplierInvoiceHelper
 			// taxable base: it opens no rate of its own either (issue #994).
 			$isRoundingLine = self::isRoundingLine($line);
 
-			if (!$isRoundingLine) {
-				if (!isset($details['vat_by_rate'][$rate])) {
-					$details['vat_by_rate'][$rate] = array(
-						'vat_basis_amount' => 0,
-						'vat_amount' => 0,
-						'by_category' => array()
-					);
-				}
-				$rateDetails = &$details['vat_by_rate'][$rate];
-				if (!isset($rateDetails['by_category'][$category])) {
-					$rateDetails['by_category'][$category] = array(
-						'vat_basis_amount' => 0,
-						'vat_amount' => 0
-					);
-				}
-				unset($rateDetails);
+			if (!$isRoundingLine && !isset($details['vat_by_rate'][$rate])) {
+				$details['vat_by_rate'][$rate] = array(
+					'vat_basis_amount' => 0,
+					'vat_amount' => 0,
+					'by_category' => array()
+				);
+			}
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+			if (!$isRoundingLine && !isset($details['vat_by_rate'][$rate]['by_category'][$category])) {
+				$details['vat_by_rate'][$rate]['by_category'][$category] = array(
+					'vat_basis_amount' => 0,
+					'vat_amount' => 0
+				);
 			}
 
 			$useLocalTax1 = 1;
@@ -566,12 +561,14 @@ class SupplierInvoiceHelper
 			$lineTotalTtc = floatval($lineTotals[2]);
 
 			if (!$isRoundingLine) {
-				$rateDetails = &$details['vat_by_rate'][$rate];
-				$rateDetails['vat_basis_amount'] += $lineTotalHt;
-				$rateDetails['vat_amount'] += $lineVatAmount;
-				$rateDetails['by_category'][$category]['vat_basis_amount'] += $lineTotalHt;
-				$rateDetails['by_category'][$category]['vat_amount'] += $lineVatAmount;
-				unset($rateDetails);
+				// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+				$details['vat_by_rate'][$rate]['vat_basis_amount'] += $lineTotalHt;
+				// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+				$details['vat_by_rate'][$rate]['vat_amount'] += $lineVatAmount;
+				// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+				$details['vat_by_rate'][$rate]['by_category'][$category]['vat_basis_amount'] += $lineTotalHt;
+				// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+				$details['vat_by_rate'][$rate]['by_category'][$category]['vat_amount'] += $lineVatAmount;
 			}
 
 			$details['total_ht'] += $lineTotalHt;
@@ -585,15 +582,14 @@ class SupplierInvoiceHelper
 
 		$roundPrecision = 'MT';
 
-		foreach ($details['vat_by_rate'] as &$rateDetails) {
+		foreach ($details['vat_by_rate'] as $rate => $rateDetails) {
 			// Use floatval() to cast to float because parsed data from einvoice are of type 'float'
-			$rateDetails['vat_amount'] = floatval(price2num($rateDetails['vat_amount'], $roundPrecision));
-			foreach ($rateDetails['by_category'] as &$categoryDetails) {
-				$categoryDetails['vat_amount'] = floatval(price2num($categoryDetails['vat_amount'], $roundPrecision));
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+			$details['vat_by_rate'][$rate]['vat_amount'] = floatval(price2num($details['vat_by_rate'][$rate]['vat_amount'], $roundPrecision));
+			foreach ($rateDetails['by_category'] as $category => $categoryDetails) {
+				$details['vat_by_rate'][$rate]['by_category'][$category]['vat_amount'] = floatval(price2num($categoryDetails['vat_amount'], $roundPrecision));
 			}
-			unset($categoryDetails);
 		}
-		unset($rateDetails);
 
 		// Use floatval() to cast to float because parsed data from einvoice are of type 'float'
 		$details['total_ht'] = floatval(price2num($details['total_ht'], $roundPrecision));
@@ -630,19 +626,18 @@ class SupplierInvoiceHelper
 					'by_category' => array()
 				);
 			}
-			$rateDetails = &$vatByRate[$rate];
-			if (!isset($rateDetails['by_category'][$category])) {
-				$rateDetails['by_category'][$category] = array(
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+			if (!isset($vatByRate[$rate]['by_category'][$category])) {
+				$vatByRate[$rate]['by_category'][$category] = array(
 					'vat_basis_amount' => 0,
 					'vat_amount' => 0
 				);
 			}
 
-			$rateDetails['vat_basis_amount'] += $line->total_ht;
-			$rateDetails['vat_amount'] += $line->total_tva;
-			$rateDetails['by_category'][$category]['vat_basis_amount'] += $line->total_ht;
-			$rateDetails['by_category'][$category]['vat_amount'] += $line->total_tva;
-			unset($rateDetails);
+			$vatByRate[$rate]['vat_basis_amount'] += $line->total_ht;
+			$vatByRate[$rate]['vat_amount'] += $line->total_tva;
+			$vatByRate[$rate]['by_category'][$category]['vat_basis_amount'] += $line->total_ht;
+			$vatByRate[$rate]['by_category'][$category]['vat_amount'] += $line->total_tva;
 		}
 		return $vatByRate;
 	}
