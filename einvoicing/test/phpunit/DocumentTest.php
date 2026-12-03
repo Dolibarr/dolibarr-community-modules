@@ -89,4 +89,73 @@ class DocumentTest extends CommonClassTest
 		$this->assertSame(dol_substr($reason, 0, 255), $obj->cdar_reason_desc);
 		$this->assertSame($reason, $obj->cdar_reason_detail, 'the detail keeps the whole text');
 	}
+
+	/**
+	 * Run cronSyncFlows() with the given master entity and provider, the setup of the instance put back after.
+	 *
+	 * @param	int		$masterentity	Value of EINVOICING_MULTICOMPANY_USE_MASTER_SETUP, 0 for none
+	 * @param	string	$pdp			Value of EINVOICING_PDP
+	 * @return	array{0:int,1:Document}	Result of the job and the object it ran on
+	 */
+	private function runCronSyncFlows($masterentity, $pdp)
+	{
+		global $conf, $db;
+
+		$saved = array();
+		foreach (array('EINVOICING_MULTICOMPANY_USE_MASTER_SETUP', 'EINVOICING_PDP') as $name) {
+			$saved[$name] = isset($conf->global->$name) ? $conf->global->$name : null;
+		}
+		$conf->global->EINVOICING_MULTICOMPANY_USE_MASTER_SETUP = $masterentity;
+		$conf->global->EINVOICING_PDP = $pdp;
+
+		try {
+			$document = new Document($db);
+			$result = $document->cronSyncFlows();
+		} finally {
+			foreach ($saved as $name => $value) {
+				if ($value === null) {
+					unset($conf->global->$name);
+				} else {
+					$conf->global->$name = $value;
+				}
+			}
+		}
+
+		return array($result, $document);
+	}
+
+	/**
+	 * On a slave entity using the master setup, the scheduled synchronization does nothing and succeeds, as the
+	 * manual one is refused there. It used to sync with the master token into the slave entity.
+	 *
+	 * @return	void
+	 */
+	public function testTheCronSyncSkipsASlaveEntity()
+	{
+		global $conf;
+
+		// A provider is set so that a run going through would reach it rather than stop on "no provider".
+		list($result, $document) = $this->runCronSyncFlows($conf->entity + 1, 'SUPERPDP');
+
+		$this->assertSame(0, $result, 'the job succeeds');
+		$this->assertStringContainsString((string) ($conf->entity + 1), $document->output, 'the output names the master entity');
+		$this->assertEmpty($document->error);
+		$this->assertEmpty($document->errors);
+	}
+
+	/**
+	 * On the master entity itself, the scheduled synchronization still runs. With no provider set it stops on
+	 * that, which shows it went past the slave check.
+	 *
+	 * @return	void
+	 */
+	public function testTheCronSyncRunsOnTheMasterEntity()
+	{
+		global $conf, $langs;
+
+		list($result, $document) = $this->runCronSyncFlows($conf->entity, '');
+
+		$this->assertNotSame(0, $result, 'the job went on and failed on the missing provider');
+		$this->assertSame($langs->trans("NoPDPProviderConfigured"), $document->error);
+	}
 }
