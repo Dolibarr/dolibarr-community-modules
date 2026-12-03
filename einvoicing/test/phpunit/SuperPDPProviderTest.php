@@ -103,6 +103,31 @@ class SuperPDPProviderTestFake extends SuperPDPProvider
 }
 
 /**
+ * SuperPDP provider whose access point lives on a host name that never resolves (RFC 2606 reserves .invalid),
+ * holding a valid token so that callApi() goes straight to the request.
+ */
+class SuperPDPProviderUnresolvedHostFake extends SuperPDPProvider
+{
+	/**
+	 * @param	DoliDB	$db		Database handler
+	 */
+	public function __construct($db)
+	{
+		parent::__construct($db);
+		$this->tokenData = array('token' => 'test-token', 'refresh_token' => '', 'token_expires_at' => dol_now() + 3600);
+	}
+
+	/**
+	 * @param	string	$mode	Mode
+	 * @return	string			URL of the access point, on a host that does not resolve
+	 */
+	public function getApiUrl($mode = 'api')
+	{
+		return 'https://einvoicing-test-host.invalid/';
+	}
+}
+
+/**
  * Class for PHPUnit tests
  *
  * @backupGlobals disabled
@@ -159,5 +184,38 @@ class SuperPDPProviderTest extends CommonClassTest
 		$this->assertSame(EInvoicingSyncPending::STATUS_RESOLVED, (int) $rows[$statusFlow]->status);
 		$this->assertEmpty($rows[$statusFlow]->fk_element_type, 'a flow that created no invoice is not typed as one');
 		$this->assertEmpty($rows[$statusFlow]->fk_element_id);
+	}
+
+	/**
+	 * A call that never reached the access point (its host name does not resolve) says so: the curl error is in the
+	 * response kept for the call log and in the description of the failure. It used to read as a bare "Error 400 - ",
+	 * an HTTP code the access point never sent.
+	 *
+	 * @return	void
+	 */
+	public function testACallThatNeverLeftTheInstanceGivesTheCurlError()
+	{
+		global $db;
+
+		$provider = new SuperPDPProviderUnresolvedHostFake($db);
+		// No call type: nothing is written to the call log, only the answer is checked
+		$response = $provider->callApi('flows/search', 'POST', '{}');
+
+		$this->assertNotEquals(200, $response['status_code']);
+		$this->assertNotEmpty($response['curl_error_no'], 'getURLContent() reports a curl error');
+		$this->assertStringContainsString('Curl error ' . $response['curl_error_no'], $response['response'], 'the response kept for the call log names the curl error');
+		$this->assertStringContainsString('Curl error ' . $response['curl_error_no'], SuperPDPProvider::describeFailedCall($response));
+	}
+
+	/**
+	 * The description of a failed call gives the HTTP code, then the error of the access point, then the curl error.
+	 *
+	 * @return	void
+	 */
+	public function testDescribeFailedCall()
+	{
+		$this->assertSame('HTTP 400', SuperPDPProvider::describeFailedCall(array('status_code' => 400, 'response' => 'Error 400 - ')));
+		$this->assertSame('HTTP 422 - INVALID_DATE - updatedAfter is not a date', SuperPDPProvider::describeFailedCall(array('status_code' => 422, 'errorCode' => 'INVALID_DATE', 'errorMessage' => 'updatedAfter is not a date')));
+		$this->assertSame('HTTP 400 - Curl error 1 - Failed to resolve the host name api.example.com', SuperPDPProvider::describeFailedCall(array('status_code' => 400, 'curl_error_no' => 1, 'curl_error_msg' => 'Failed to resolve the host name api.example.com')));
 	}
 }
