@@ -2,6 +2,7 @@
 /* Copyright (C) 2004-2017	Laurent Destailleur			<eldy@users.sourceforge.net>
  * Copyright (C) 2018-2024  Frédéric France				<frederic.france@free.fr>
  * Copyright (C) 2026		Alice Adminson				<laurent@destailleur.fr>
+ * Copyright (C) 2026		MDW							<mdeweerd@users.noreply.github.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -141,7 +142,7 @@ class dolisecurewidget1 extends ModeleBoxes
 				break;
 			case 'error':
 				$statustext = img_picto('', 'fa-shield-alt', 'class="pictofixedwidth valignmiddle"', 0, 0, 0, '', 'text-warning');
-				$statustext .= ' '.$langs->trans('DoliSecureCheckError', $last['error']);
+				$statustext .= ' '.$langs->trans('DoliSecureCheckError', dol_escape_htmltag($last['error']));
 				break;
 			default:
 				$statustext = dol_escape_htmltag($langs->trans('DoliSecureNeverChecked'));
