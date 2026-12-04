@@ -53,6 +53,7 @@ parameters:
 
 	paths:
 		- einvoicing
+		- dolisecure
 
 	excludePaths:
 		analyse:
@@ -63,6 +64,7 @@ parameters:
 			# The PHPUnit suite runs against a real instance and is not part of the delivered
 			# module. Phan leaves it out the same way.
 			- einvoicing/test/*
+			- dolisecure/test/*
 
 	scanDirectories:
 		- %env.DOLIBARR_HTDOCS%
