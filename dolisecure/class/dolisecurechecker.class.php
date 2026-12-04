@@ -1,5 +1,6 @@
 <?php
 /* Copyright (C) 2026	Joliciel	<contact@joliciel.fr>
+ * Copyright (C) 2026		MDW			<mdeweerd@users.noreply.github.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -670,9 +671,8 @@ class DoliSecureChecker
 		global $conf, $user;
 
 		$entity = (int) $conf->entity;
-		$sql = "SELECT rowid FROM ".$this->db->prefix()."cronjob"
-			." WHERE label = '".$this->db->escape(self::CRON_LABEL)."'"
-			." AND entity = ".$entity;
+		$sql = "SELECT rowid FROM ".$this->db->prefix()
+			."cronjob WHERE label = '".$this->db->escape(self::CRON_LABEL)."' AND entity = ".((int) $entity);
 		$resql = $this->db->query($sql);
 		if (!$resql) {
 			$this->error = $this->db->lasterror();
@@ -701,7 +701,7 @@ class DoliSecureChecker
 		$cronjob->params = self::CRON_PARAMETERS;
 		$cronjob->note_private = self::CRON_COMMENT;
 		$cronjob->frequency = self::CRON_FREQUENCY;
-		$cronjob->unitfrequency = self::CRON_UNITFREQUENCY;
+		$cronjob->unitfrequency = (string) self::CRON_UNITFREQUENCY;
 		$cronjob->priority = self::CRON_PRIORITY;
 		$cronjob->datenextrun = dol_now();
 		$cronjob->maxrun = 0;
