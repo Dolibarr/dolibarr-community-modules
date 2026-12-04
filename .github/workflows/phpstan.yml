@@ -18,6 +18,8 @@ on:
     paths:
       - 'einvoicing/**'
       - '!einvoicing/**.md'
+      - 'dolisecure/**'
+      - '!dolisecure/**.md'
       - 'dev/tools/phpstan/**'
       - 'phpstan.neon.dist'
       - '.github/workflows/phpstan.yml'
@@ -26,6 +28,8 @@ on:
     paths:
       - 'einvoicing/**'
       - '!einvoicing/**.md'
+      - 'dolisecure/**'
+      - '!dolisecure/**.md'
       - 'dev/tools/phpstan/**'
       - 'phpstan.neon.dist'
       - '.github/workflows/phpstan.yml'
