@@ -72,6 +72,8 @@ class EInvoicingApi extends DolibarrApi
 	 *
 	 * @param	int		$checkremote	1 to also call the health check of the Access Point (needs the e-invoicing write permission, since it may refresh the token and writes the call log)
 	 * @return	array<string,mixed>		Status of the e-invoicing system
+	 * @phan-return array{module:array{version:string,enabled:bool},configured:bool,mode:string,access_point:array{code:string,name:string,available:bool,generation_only:bool,token:array{stored:bool,expired:bool,expires_at:?int}},protocol:array{code:string,profile:string},company:array{electronic_address:string,country_code:string,configuration:array{result:int,messages:string[]}},synchronization:array{last_flow_update:?int,pending_flows:int,scheduled_job:array{state:string,enabled:bool,last_run:?int,next_run:?int}},remote_check:?array{reachable:bool,message:string}}
+	 * @phpstan-return array{module:array{version:string,enabled:bool},configured:bool,mode:string,access_point:array{code:string,name:string,available:bool,generation_only:bool,token:array{stored:bool,expired:bool,expires_at:?int}},protocol:array{code:string,profile:string},company:array{electronic_address:string,country_code:string,configuration:array{result:int,messages:string[]}},synchronization:array{last_flow_update:?int,pending_flows:int,scheduled_job:array{state:string,enabled:bool,last_run:?int,next_run:?int}},remote_check:?array{reachable:bool,message:string}}
 	 *
 	 * @url	GET status
 	 *
@@ -82,9 +84,11 @@ class EInvoicingApi extends DolibarrApi
 		global $mysoc;
 
 		if (!DolibarrApiAccess::$user->hasRight('einvoicing', 'read')) {
+			// @phan-suppress-next-line PhanTypeMismatchArgument (the PHPDoc of RestException types the code as a string on the older cores)
 			throw new RestException(403);	// @phpstan-ignore argument.type (the PHPDoc of RestException types the code as a string on the older cores, 18.0 among them)
 		}
 		if ($checkremote && !DolibarrApiAccess::$user->hasRight('einvoicing', 'write')) {
+			// @phan-suppress-next-line PhanTypeMismatchArgument (same as above)
 			throw new RestException(403, 'Parameter checkremote needs the e-invoicing write permission');	// @phpstan-ignore argument.type (same as above)
 		}
 
@@ -243,18 +247,16 @@ class EInvoicingApi extends DolibarrApi
 	 * Turn a message built for the setup pages (lines separated by <br>) into a list of plain text lines.
 	 *
 	 * @param	string	$html	Message
-	 * @return	array<int,string>
+	 * @return	string[]
 	 */
 	private function htmlMessageToList($html)
 	{
-		$lines = array();
-		foreach (preg_split('/<br\s*\/?>/i', (string) $html) ?: array() as $line) {
-			$line = trim(dol_string_nohtmltag($line));
-			if ($line !== '') {
-				$lines[] = $line;
-			}
-		}
+		$lines = array_map(function ($line) {
+			return trim(dol_string_nohtmltag($line));
+		}, preg_split('/<br\s*\/?>/i', (string) $html) ?: array());
 
-		return $lines;
+		return array_values(array_filter($lines, function ($line) {
+			return $line !== '';
+		}));
 	}
 }
