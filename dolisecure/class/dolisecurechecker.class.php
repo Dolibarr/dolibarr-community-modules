@@ -38,6 +38,55 @@ class DoliSecureChecker
 	const NVD_API_URL = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
 
 	/**
+	 * @var string Label of the daily CVE-check cron job (unique key with entity in llx_cronjob)
+	 */
+	const CRON_LABEL = 'DoliSecureCheckCveJob';
+	/**
+	 * @var string Cron job type ('method' = call a class method)
+	 */
+	const CRON_JOBTYPE = 'method';
+	/**
+	 * @var string Class file of the cron job, relative to a custom dir
+	 */
+	const CRON_CLASS = '/dolisecure/class/dolisecurechecker.class.php';
+	/**
+	 * @var string Class instantiated by the cron job
+	 */
+	const CRON_OBJECTNAME = 'DoliSecureChecker';
+	/**
+	 * @var string Method called by the cron job
+	 */
+	const CRON_METHOD = 'doScheduledJob';
+	/**
+	 * @var string Parameters passed to the cron method
+	 */
+	const CRON_PARAMETERS = '0';
+	/**
+	 * @var string Comment of the cron job
+	 */
+	const CRON_COMMENT = 'Check the installed Dolibarr version against the NVD CVE database';
+	/**
+	 * @var int Run the job once per unit
+	 */
+	const CRON_FREQUENCY = 1;
+	/**
+	 * @var int Unit of the frequency in seconds: 86400 = every 24h
+	 */
+	const CRON_UNITFREQUENCY = 86400;
+	/**
+	 * @var int 1 = enabled by default
+	 */
+	const CRON_STATUS = 1;
+	/**
+	 * @var string PHP test evaluated before the job line is visible/runnable
+	 */
+	const CRON_TEST = 'isModEnabled("dolisecure")';
+	/**
+	 * @var int Priority of the job
+	 */
+	const CRON_PRIORITY = 50;
+
+	/**
 	 * @var DoliDB
 	 */
 	public $db;
@@ -125,6 +174,10 @@ class DoliSecureChecker
 		if (!$forcerefresh && !$this->isCacheStale()) {
 			return $this->getLastResult();
 		}
+
+		// Self-heal the cron definition whenever a real check runs: the printMainArea hook is
+		// admin-only, so on instances where no admin logs in, only the cron job performs checks.
+		$this->ensureCronJob();
 
 		$version = $this->getInstalledVersion();
 
@@ -603,5 +656,64 @@ class DoliSecureChecker
 			return -1;
 		}
 		return 1;
+	}
+
+	/**
+	 * Make sure the daily CVE-check cron job is defined in llx_cronjob, creating it when absent
+	 * (e.g. the row was lost): every 24h (unitfrequency 86400), enabled by default (status 1).
+	 * Idempotent: returns the rowid of the existing entry when it is already there.
+	 *
+	 * @return	int<-1,max>	Rowid of the cron job, or -1 on error (see $this->error)
+	 */
+	public function ensureCronJob()
+	{
+		global $conf, $user;
+
+		$entity = (int) $conf->entity;
+		$sql = "SELECT rowid FROM ".$this->db->prefix()."cronjob"
+			." WHERE label = '".$this->db->escape(self::CRON_LABEL)."'"
+			." AND entity = ".$entity;
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			$this->error = $this->db->lasterror();
+			return -1;
+		}
+		$obj = $this->db->fetch_object($resql);
+		if ($obj && (int) $obj->rowid > 0) {
+			return (int) $obj->rowid;
+		}
+
+		if (empty($user) || empty($user->id)) {
+			// CLI / cron context has no logged-in user: create() needs one, take the first account
+			require_once DOL_DOCUMENT_ROOT.'/user/class/user.class.php';
+			$user = new User($this->db);
+			$user->fetch(1);
+		}
+
+		require_once DOL_DOCUMENT_ROOT.'/cron/class/cronjob.class.php';
+		$cronjob = new Cronjob($this->db);
+		$cronjob->entity = $entity;
+		$cronjob->label = self::CRON_LABEL;
+		$cronjob->jobtype = self::CRON_JOBTYPE;
+		$cronjob->classesname = self::CRON_CLASS;
+		$cronjob->objectname = self::CRON_OBJECTNAME;
+		$cronjob->methodename = self::CRON_METHOD;
+		$cronjob->params = self::CRON_PARAMETERS;
+		$cronjob->note_private = self::CRON_COMMENT;
+		$cronjob->frequency = self::CRON_FREQUENCY;
+		$cronjob->unitfrequency = self::CRON_UNITFREQUENCY;
+		$cronjob->priority = self::CRON_PRIORITY;
+		$cronjob->datenextrun = dol_now();
+		$cronjob->maxrun = 0;
+		$cronjob->status = self::CRON_STATUS;
+		$cronjob->test = self::CRON_TEST;
+		$cronjob->module_name = 'dolisecure';
+
+		$ret = $cronjob->create($user, 1); // no trigger: this can run from CLI/cron where no hook manager exists
+		if ($ret < 0) {
+			$this->error = implode('; ', array_merge(array($cronjob->error), (array) $cronjob->errors));
+			return -1;
+		}
+		return (int) $ret;
 	}
 }
