@@ -1,5 +1,6 @@
 <?php
 /* Copyright (C) 2026	Joliciel	<contact@joliciel.fr>
+ * Copyright (C) 2026		MDW			<mdeweerd@users.noreply.github.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -71,6 +72,8 @@ class ActionsDolisecure
 	 * Used to opportunistically refresh the CVE cache: DoliSecureChecker::check() is a no-op unless the cache
 	 * delay (DOLISECURE_CACHE_DELAY_HOURS, default 24h) has elapsed, so this adds no visible latency on the vast
 	 * majority of page loads and does not depend on the Dolibarr cron daemon actually being configured/running.
+	 * Only administrators trigger the refresh: an unprivileged account must not be able to make the server
+	 * perform the (blocking, up to 30s) NVD HTTPS call, write llx_const rows or send the admin alert e-mails.
 	 *
 	 * @param	array<string,mixed>	$parameters		Hook parameters
 	 * @param	?CommonObject			$object			Object (not used here)
@@ -84,7 +87,7 @@ class ActionsDolisecure
 
 		$this->resprints = '';
 
-		if (!isModEnabled('dolisecure') || empty($user->id)) {
+		if (!isModEnabled('dolisecure') || empty($user->admin)) {
 			return 0;
 		}
 
