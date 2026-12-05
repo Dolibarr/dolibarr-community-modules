@@ -1161,6 +1161,33 @@ abstract class AbstractPDPProvider
 	const LOGCALL_TRUNCATION_MARKER_SIZE = 64;
 
 	/**
+	 * Describe why a call to the access point failed, from what callApi() returned: the HTTP code, then the error
+	 * the access point sent, then the curl error.
+	 *
+	 * The curl error is the only cause when the request never left the instance: getURLContent() answers an HTTP
+	 * 400 with an empty body when the host name of the access point cannot be resolved, for example. Without it,
+	 * such a failure reads as a request the access point refused.
+	 *
+	 * @param	array<string,mixed>	$response	Array returned by callApi()
+	 * @return	string							For example 'HTTP 400 - Curl error 1 - Failed to resolve the host name api.example.com'
+	 */
+	public static function describeFailedCall($response)
+	{
+		$description = 'HTTP ' . ($response['status_code'] ?? 0);
+		if (!empty($response['errorCode'])) {
+			$description .= ' - ' . $response['errorCode'];
+		}
+		if (!empty($response['errorMessage'])) {
+			$description .= ' - ' . $response['errorMessage'];
+		}
+		if (!empty($response['curl_error_no'])) {
+			$description .= ' - Curl error ' . $response['curl_error_no'] . (empty($response['curl_error_msg']) ? '' : ' - ' . $response['curl_error_msg']);
+		}
+
+		return $description;
+	}
+
+	/**
 	 * Redact known sensitive fields (@see LOGCALL_SENSITIVE_KEYS) from a value before it is
 	 * persisted in the API call log, whatever its shape: PHP array, application/x-www-form-urlencoded
 	 * string (OAuth token requests), JSON string, or plain text (left untouched in that last case).

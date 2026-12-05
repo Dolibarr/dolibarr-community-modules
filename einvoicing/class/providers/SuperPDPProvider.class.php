@@ -1506,6 +1506,11 @@ class SuperPDPProvider extends AbstractPDPProvider
 				'status_code' => $status_code,
 				'response' => 'Error ' . $status_code . ' - ' . (string) $content
 			);
+			if ((string) $content === '' && !empty($response['curl_error_no'])) {
+				// No answer from the access point (host name not resolved, connection refused...): the curl error
+				// is the only cause, and the call log must show it rather than a bare HTTP code.
+				$returnarray['response'] .= 'Curl error ' . $response['curl_error_no'] . (empty($response['curl_error_msg']) ? '' : ' - ' . $response['curl_error_msg']);
+			}
 			if (!empty($response['curl_error_no'])) {
 				$returnarray['curl_error_no'] = $response['curl_error_no'];
 			}
@@ -1919,7 +1924,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 			$response = $this->callApi($resource, "POST", json_encode($params), array('Request-Id' => $uuid), ($batchNumber == 1 ? "synchronization" : ""));
 
 			if ($response['status_code'] != 200) {
-				$errormessage = "Failed to retrieve flows for synchronization." . ' (HTTP ' . $response['status_code'] . ')';
+				$errormessage = "Failed to retrieve flows for synchronization." . ' (' . self::describeFailedCall($response) . ')';
 				$this->errors[] = $errormessage;
 				$results_messages[] = $errormessage;
 				$error_messages[] = $errormessage;
