@@ -1426,3 +1426,28 @@ EInvoicingUntdid4451TRR=Requested tariff
 EInvoicingUntdid4451TXD=Tax declaration
 EInvoicingUntdid4451WHI=Warehouse instruction/information
 EInvoicingUntdid4451ZZZ=Mutually defined
+
+# ==============================================================================
+# Manual Import Section
+# ==============================================================================
+
+EInvoiceManualImport=Manual e-invoice import
+EInvoiceManualImportTitle=Import an e-invoice
+EInvoiceChooseFile=Select a file to import
+EInvoiceAcceptedFormats=Accepted formats: .pdf (Factur-X) or .xml (CII only)
+EInvoiceSupportedProtocols=Supported protocols
+EInvoiceImportFile=Import file
+EInvoiceHowTo=How to import an invoice
+EInvoiceManualStepDownload=Download the e-invoice from your access point (PA/SuperPDP, etc.) in Factur-X format (original or neutral)
+EInvoiceManualStepSelect=Select the downloaded PDF or XML (CII) file below
+EInvoiceManualStepImport=Click "Import file" to proceed with the import
+EInvoiceManualStepVerify=Verify the supplier invoice created in Dolibarr
+EInvoiceManualImportSuccess=E-invoice successfully imported: %s
+ViewInvoice=Open invoice
+ErrorUnrecognizedEInvoiceFormat=The submitted file does not appear to be a valid e-invoice (Factur-X, CII).
+ErrorProtocolNotEnabled=The protocol %s is not enabled in the module configuration.
+ErrorFailedToImportEInvoice=Failed to import the e-invoice.
+ErrorNoFileSelected=No file selected.
+ErrorFileUpload=Error during file upload (code: %s).
+ErrorEmptyFile=The submitted file is empty.
+ErrorFailedToSaveUploadedFile=Unable to save the uploaded file.
