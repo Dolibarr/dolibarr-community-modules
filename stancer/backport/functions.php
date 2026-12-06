@@ -50,15 +50,15 @@ if (!function_exists('dolJSToSetRandomPassword')) {
 		if (!empty($conf->use_javascript_ajax)) {
 			$html .= "\n".'<!-- Js code to suggest a security key --><script type="text/javascript">';
 			$html .= '$(document).ready(function () {
-            $("#'.dol_escape_js($htmlnameofbutton).'").click(function() {
-				console.log("We click on the button '.dol_escape_js($htmlnameofbutton).' to suggest a key. We will fill '.dol_escape_js($htmlname).'");
+            $("#'.dol_escape_js($htmlnameofbutton, 2).'").click(function() {
+				console.log("We click on the button '.dol_escape_js($htmlnameofbutton, 2).' to suggest a key. We will fill '.dol_escape_js($htmlname, 2).'");
             	$.get( "'.DOL_URL_ROOT.'/core/ajax/security.php", {
             		action: \'getrandompassword\',
             		generic: '.($generic ? '1' : '0').',
 					token: \''.dol_escape_js(newToken()).'\'
 				},
 				function(result) {
-					$("#'.dol_escape_js($htmlname).'").val(result);
+					$("#'.dol_escape_js($htmlname, 2).'").val(result);
 				});
             });
 		});'."\n";
