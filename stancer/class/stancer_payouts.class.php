@@ -389,16 +389,17 @@ class Stancer_payouts extends CommonObject
 		$sqlwhere = array();
 		if (count($filter) > 0) {
 			foreach ($filter as $key => $value) {
+				$sqlkey = $this->db->sanitize($key);
 				if ($key == 't.rowid') {
-					$sqlwhere[] = $key." = ".((int) $value);
+					$sqlwhere[] = $sqlkey." = ".((int) $value);
 				} elseif ($key == 'customsql') {
 					$sqlwhere[] = $value;
 				} elseif (isset($this->fields[$key]) && isset($this->fields[$key]['type']) && in_array($this->fields[$key]['type'], array('date', 'datetime', 'timestamp'))) {
-					$sqlwhere[] = $key." = '".$this->db->idate($value)."'";
+					$sqlwhere[] = $sqlkey." = '".$this->db->idate($value)."'";
 				} elseif (strpos($value, '%') === false) {
-					$sqlwhere[] = $key." IN (".$this->db->sanitize($this->db->escape($value)).")";
+					$sqlwhere[] = $sqlkey." IN (".$this->db->sanitize($this->db->escape($value)).")";
 				} else {
-					$sqlwhere[] = $key." LIKE '%".$this->db->escape($value)."%'";
+					$sqlwhere[] = $sqlkey." LIKE '%".$this->db->escape($value)."%'";
 				}
 			}
 		}
