@@ -891,6 +891,9 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 					dol_syslog(__METHOD__ . " " . implode(',', $genresult['errors']));
 					$this->errors = array_merge($this->errors, $genresult['errors']);
 					$this->warnings = array();
+				} elseif ($genresult['reason'] !== '' && !defined('NOLOGIN')) {
+					// Nothing generated on purpose (excluded or transmitted invoice): say why instead of nothing
+					setEventMessages($genresult['reason'], array(), 'warnings');
 				}
 			}
 
@@ -1494,6 +1497,16 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			&& $einvoicing->isSendLocked($invoice->id, (string) $invoice->ref)) {
 			$status = $einvoicing->fetchLastknownInvoiceStatus($invoice->id, (string) $invoice->ref);
 			$out['reason'] = $langs->trans('EInvoiceAlreadyTransmittedLocked', is_array($status) ? $status['flow_id'] : '');
+			return $out;
+		}
+
+		// An invoice excluded from e-invoicing (B2C, out of scope, set aside by the user...) has nothing to
+		// generate. The card hides the button, but the action URL and the mass action reach this method too,
+		// and a generation would replace the ignored status by "generated", putting the invoice back on the
+		// way to the access point.
+		$status = $einvoicing->fetchLastknownInvoiceStatus($invoice->id, (string) $invoice->ref);
+		if (is_array($status) && isset($status['code']) && EInvoicing::isIgnoredStatus($status['code'])) {
+			$out['reason'] = $langs->trans('EInvoiceNotGeneratedInvoiceIgnored');
 			return $out;
 		}
 
