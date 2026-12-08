@@ -159,7 +159,10 @@ $canimport = $permissiontoimport && is_object($provider) && $provider->supportsR
 $canrefuse = $permissiontoimport && is_object($provider) && $provider->supportsReceptionJournal()
 	&& ReceivedInvoiceFlow::providerShortName($provider) == $object->provider;
 
-if ($action == 'refuse' && $canrefuse && $flow->isOpen()) {
+// No status can be sent on a flow the platform filed as B2B international (issue #799): it can be set aside, not refused
+$international = ((string) $object->processing_rule === EInvoicing::PROCESSING_RULE_INTERNATIONAL);
+
+if ($action == 'refuse' && $canrefuse && !$international && $flow->isOpen()) {
 	$result = $provider->refuseJournalFlow((int) $object->id, GETPOST('statusReason', 'aZ09'));
 	if ($result['res'] > 0) {
 		setEventMessages($langs->trans("EInvoiceFlowRefused"), null, 'mesgs');
@@ -461,10 +464,20 @@ if ($existinginvoice) {
 	print '<div class="warning">'.$langs->transnoentitiesnoconv("EInvoiceFlowAlreadyImportedAs", $existinginvoice->getNomUrl(1)).'</div>';
 }
 
+if ($isopen && $international) {
+	print '<div class="info">'.$langs->transnoentitiesnoconv('EInvoiceFlowInternationalNoLifecycle', dol_escape_htmltag((string) $object->processing_rule)).'</div>';
+}
+// The credit note of an invoice we refused can only be refused in its turn (issue #594)
+if ($isopen && $flow->loadError === '' && $flow->refusedSourceRef() !== '') {
+	print '<div class="warning">'.$langs->transnoentitiesnoconv("EInvoiceCreditNoteOfRefusedInvoice", dol_escape_htmltag($flow->refusedSourceRef())).'</div>';
+}
+
 // The actions of the screen. Import is greyed, saying why, while the import would stop for sure.
 print '<div class="tabsAction" id="flowactions">';
 if ($isopen && $canrefuse) {
-	print '<button type="button" class="butActionDelete" data-flowopen="flowrefusedialog">'.$langs->trans("EInvoiceRefuseFlow").'</button>';
+	if (!$international) {
+		print '<button type="button" class="butActionDelete" data-flowopen="flowrefusedialog">'.$langs->trans("EInvoiceRefuseFlow").'</button>';
+	}
 	// Tooltip of the core: its title is HTML, so the plain text is escaped once for it and once for the attribute
 	// A way aside, not the action of the screen: drawn as secondary, Import stays the one action
 	print '<button type="button" class="butAction flowactionsecondary classfortooltip" data-flowopen="flowignoredialog" title="'.dol_escape_htmltag(dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceIgnoreFlowTooltip"))).'">'.$langs->trans("EInvoiceIgnoreFlow").'</button>';
@@ -492,7 +505,7 @@ if ($isopen) {
 }
 print '</div>';
 
-if ($isopen && $canrefuse) {
+if ($isopen && $canrefuse && !$international) {
 	// Refuse: the reason is required, the refusal goes to the vendor and cannot be taken back
 	$einvoicing = new EInvoicing($db);
 	print '<dialog id="flowrefusedialog" class="flowdialog" aria-labelledby="flowrefusetitle">';
@@ -514,7 +527,8 @@ if ($isopen && $canrefuse) {
 	print '</div>';
 	print '</form>';
 	print '</dialog>';
-
+}
+if ($isopen && $canrefuse) {
 	// Ignore: nothing goes to the vendor, the invoice can be taken back
 	print '<dialog id="flowignoredialog" class="flowdialog" aria-labelledby="flowignoretitle">';
 	print '<form method="POST" action="'.$selfurl.'">';

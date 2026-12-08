@@ -991,6 +991,121 @@ class SupplierInvoiceHelper
 		return !self::totalsAgreeWithDocument($invoice, $announced['tva'], $announced['ttc'], $announced['prepaid'] ?? null);
 	}
 
+	/** Codes of the received documents (BT-3) that are credit notes, see CIIProtocol::getDolibarrInvoiceType() */
+	const CREDIT_NOTE_TYPE_CODES = array('381', '396', '503', '262');
+
+	/**
+	 * Reference of the invoice a received credit note corrects, when we refused that invoice: in
+	 * Dolibarr (see refusedSourceOfCreditNote()), or from the reception journal, where an invoice
+	 * refused without being imported stays (see refusedJournalInvoice()).
+	 *
+	 * @param	int		$supplierInvoiceId	Id of the received supplier invoice
+	 * @return	string						Reference of the refused invoice, '' when the rule does not apply
+	 */
+	public static function refusedSourceRefOfCreditNote(int $supplierInvoiceId): string
+	{
+		global $db;
+
+		$sourceId = self::refusedSourceOfCreditNote($supplierInvoiceId);
+		if ($sourceId > 0) {
+			$source = new FactureFournisseur($db);
+			return ($source->fetch($sourceId) > 0) ? (string) ($source->ref_supplier ?: $source->ref) : (string) $sourceId;
+		}
+
+		// Not in Dolibarr: the import of the credit note kept the BT-25 it could not link (#1234)
+		$invoice = new FactureFournisseur($db);
+		if ($supplierInvoiceId <= 0 || $invoice->fetch($supplierInvoiceId) <= 0 || (int) $invoice->type !== FactureFournisseur::TYPE_CREDIT_NOTE || !empty($invoice->fk_facture_source)) {
+			return '';
+		}
+		$einvoicing = new EInvoicing($db);
+		$awaited = trim((string) $einvoicing->getExtraFieldValue($supplierInvoiceId, $invoice->element, EInvoicing::EXTRAFIELD_AWAITED_SOURCE_REF));
+		if ($awaited === '' || $invoice->fetch_thirdparty() <= 0) {
+			return '';
+		}
+
+		return self::refusedJournalInvoice((string) $invoice->thirdparty->idprof1, $awaited) > 0 ? $awaited : '';
+	}
+
+	/**
+	 * Received invoice of a vendor refused from the reception journal, without being imported.
+	 *
+	 * Only a refusal the platform confirmed counts, as in refusedSourceOfCreditNote().
+	 *
+	 * @param	string	$siren		SIREN of the vendor
+	 * @param	string	$ref		Number of the invoice (BT-1)
+	 * @return	int					Row of the journal, 0 when there is none
+	 */
+	public static function refusedJournalInvoice(string $siren, string $ref): int
+	{
+		global $db, $conf;
+
+		$siren = preg_replace('/\D/', '', $siren);
+		$ref = trim($ref);
+		if (strlen($siren) != 9 || $ref === '') {
+			return 0;
+		}
+
+		$sql = "SELECT d.rowid FROM " . $db->prefix() . "einvoicing_document AS d";
+		$sql .= " INNER JOIN " . $db->prefix() . "einvoicing_extrafields AS r ON r.element_type = '" . $db->escape(Document::JOURNAL_ELEMENT_TYPE) . "' AND r.element_id = d.rowid";
+		$sql .= " AND r.name = '" . $db->escape(Document::EXTRAFIELD_REFUSED_REF) . "' AND r.value = '" . $db->escape($ref) . "'";
+		$sql .= " INNER JOIN " . $db->prefix() . "einvoicing_extrafields AS v ON v.element_type = '" . $db->escape(Document::JOURNAL_ELEMENT_TYPE) . "' AND v.element_id = d.rowid";
+		$sql .= " AND v.name = '" . $db->escape(Document::EXTRAFIELD_REFUSED_SIREN) . "' AND v.value = '" . $db->escape($siren) . "'";
+		$sql .= " WHERE d.entity = " . ((int) $conf->entity);
+		$sql .= " AND d.processing_status = '" . $db->escape(Document::PROCESSING_REFUSED) . "'";
+		$sql .= " ORDER BY d.rowid DESC";
+		$resql = $db->query($sql);
+		if (!$resql) {
+			dol_syslog(__METHOD__ . ' SQL error: ' . $db->lasterror(), LOG_ERR, 0, '_einvoicing');
+			return 0;
+		}
+		$rowids = array();
+		while ($obj = $db->fetch_object($resql)) {
+			$rowids[] = (int) $obj->rowid;
+		}
+		$db->free($resql);
+
+		$einvoicing = new EInvoicing($db);
+		foreach ($rowids as $rowid) {
+			if ($einvoicing->hasSentStatusMessage($rowid, Document::JOURNAL_ELEMENT_TYPE, EInvoicing::STATUS_REFUSED, 1)) {
+				return $rowid;
+			}
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Reference of the invoice a received document waiting in the journal corrects, when it is a
+	 * credit note and we refused that invoice.
+	 *
+	 * @param	array<string,mixed>		$header		Header of the received document
+	 * @param	string					$siren		SIREN of its vendor
+	 * @param	int						$socid		Its vendor in Dolibarr, 0 when not found
+	 * @return	string								Reference of the refused invoice, '' when the rule does not apply
+	 */
+	public static function refusedSourceRefOfReceivedCreditNote(array $header, string $siren, int $socid): string
+	{
+		global $db;
+
+		if (!in_array(trim((string) ($header['documenttypecode'] ?? '')), self::CREDIT_NOTE_TYPE_CODES, true)) {
+			return '';
+		}
+		$refDocs = (is_array($header['invoiceRefDocs'] ?? null) ? $header['invoiceRefDocs'] : array());
+		$first = reset($refDocs);
+		$ref = (is_array($first) ? trim((string) ($first['IssuerAssignedID'] ?? ($first['ref'] ?? ''))) : '');
+		if ($ref === '') {
+			return '';
+		}
+		if (self::refusedJournalInvoice($siren, $ref) > 0) {
+			return $ref;
+		}
+		// Refused once imported, the usual way
+		$sourceId = ($socid > 0 ? (int) self::findIdByRef($ref, $socid) : 0);
+		$einvoicing = new EInvoicing($db);
+
+		return ($sourceId > 0 && $einvoicing->hasSentStatusMessage($sourceId, 'invoice_supplier', EInvoicing::STATUS_REFUSED, 1)) ? $ref : '';
+	}
+
 	/**
 	 * Tell whether a received supplier invoice is a credit note correcting an invoice we refused.
 	 *
@@ -1137,7 +1252,7 @@ class SupplierInvoiceHelper
 		if ($einvoicing->hasSentStatusMessage($supplierInvoiceId, $elementType, EInvoicing::STATUS_REFUSED)) {
 			return false;
 		}
-		if (self::refusedSourceOfCreditNote($supplierInvoiceId) > 0) {
+		if (self::refusedSourceRefOfCreditNote($supplierInvoiceId) !== '') {
 			return false;
 		}
 		if ($einvoicing->isInternationalFlow($supplierInvoiceId, $elementType)) {

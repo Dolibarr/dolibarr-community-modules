@@ -101,6 +101,10 @@ class Document extends CommonObject
 	 * Element type a lifecycle status is recorded with when it is about a row of the reception journal
 	 */
 	const JOURNAL_ELEMENT_TYPE = 'einvoicing_document';
+	/** Name, in llx_einvoicing_extrafields of a journal row, of the number (BT-1) of the invoice refused from the journal */
+	const EXTRAFIELD_REFUSED_REF = 'journal_refused_ref';
+	/** Name, in llx_einvoicing_extrafields of a journal row, of the SIREN of the vendor of the invoice refused from the journal */
+	const EXTRAFIELD_REFUSED_SIREN = 'journal_refused_siren';
 
 	const PROCESSING_REFUSED = 'refused';			// Received supplier invoice refused without being imported: the refusal was sent to the vendor
 	const PROCESSING_IGNORED = 'ignored';			// Received supplier invoice ignored by a user, never imported nor answered
@@ -801,6 +805,19 @@ class Document extends CommonObject
 	}
 
 	/**
+	 * Whether the flow is a received supplier invoice refused or ignored from the journal. It is never
+	 * in the accounts, so its row and its stored documents are the only trace in Dolibarr that it was
+	 * received, and of the answer it got: they are not deleted.
+	 *
+	 * @return	bool
+	 */
+	public function isKeptForRecord()
+	{
+		return $this->flow_type == 'SupplierInvoice' && $this->flow_direction == 'In'
+			&& in_array((string) $this->processing_status, array(self::PROCESSING_REFUSED, self::PROCESSING_IGNORED), true);
+	}
+
+	/**
 	 * Number of received supplier invoices waiting for a user to import them.
 	 *
 	 * @param	DoliDB	$db		Database handler
@@ -1005,6 +1022,35 @@ class Document extends CommonObject
 	}
 
 	/**
+	 * Put back among the invoices waiting a received invoice refused from the journal whose refusal the
+	 * platform rejected: it was not refused, the vendor knows nothing of it.
+	 *
+	 * @param	DoliDB	$db			Database handler
+	 * @param	int		$rowid		Row of the journal
+	 * @param	string	$reason		What the platform answered
+	 * @return	bool				True when the invoice waits again
+	 */
+	public static function reopenRejectedRefusal($db, $rowid, $reason)
+	{
+		global $langs;
+
+		$langs->load('einvoicing@einvoicing');
+		$message = $langs->transnoentitiesnoconv('EInvoiceRefusalRejected', trim((string) $reason) !== '' ? trim((string) $reason) : '-');
+		$sql = "UPDATE ".$db->prefix()."einvoicing_document SET processing_status = '".$db->escape(self::PROCESSING_TO_VALIDATE)."'";
+		$sql .= ", processing_message = '".$db->escape(dol_trunc(self::journalMessage($message), 65000, 'right', 'UTF-8', 1))."'";
+		$sql .= " WHERE rowid = ".((int) $rowid)." AND processing_status = '".$db->escape(self::PROCESSING_REFUSED)."'";
+		$resql = $db->query($sql);
+		if (!$resql || $db->affected_rows($resql) != 1) {
+			return false;
+		}
+		// Not refused: its credit note is not one to refuse (see SupplierInvoiceHelper::refusedJournalInvoice())
+		$db->query("DELETE FROM ".$db->prefix()."einvoicing_extrafields WHERE element_type = '".$db->escape(self::JOURNAL_ELEMENT_TYPE)."' AND element_id = ".((int) $rowid)
+			." AND name IN ('".$db->escape(self::EXTRAFIELD_REFUSED_REF)."', '".$db->escape(self::EXTRAFIELD_REFUSED_SIREN)."')");
+
+		return true;
+	}
+
+	/**
 	 * Remove the documents stored for a collected flow.
 	 *
 	 * @param	string	$provider	Access point, as stored in the provider column
@@ -1030,6 +1076,14 @@ class Document extends CommonObject
 	 */
 	public function delete(User $user, $notrigger = 0)
 	{
+		global $langs;
+
+		if ($this->isKeptForRecord()) {
+			$langs->load('einvoicing@einvoicing');
+			$this->error = $langs->transnoentitiesnoconv('EInvoiceFlowKeptForRecord');
+			$this->errors[] = $this->error;
+			return -1;
+		}
 		$result = $this->deleteCommon($user, $notrigger);
 		if ($result > 0) {
 			self::deleteStoredFlowFiles((string) $this->provider, (string) $this->flow_id);

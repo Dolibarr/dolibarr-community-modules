@@ -36,6 +36,9 @@ require_once $dolibarrHtdocs . '/master.inc.php';
 dol_include_once('einvoicing/class/providers/SuperPDPProvider.class.php');
 dol_include_once('einvoicing/class/einvoicing.class.php');
 dol_include_once('einvoicing/class/utils/ReceivedInvoiceFlow.class.php');
+dol_include_once('einvoicing/class/utils/SupplierInvoiceHelper.class.php');
+require_once DOL_DOCUMENT_ROOT . '/fourn/class/fournisseur.facture.class.php';
+require_once DOL_DOCUMENT_ROOT . '/societe/class/societe.class.php';
 require_once __DIR__ . '/CommonClassTestCompat.inc.php';
 
 if (empty($user->id)) {
@@ -148,7 +151,9 @@ class RefuseReceivedInvoiceTest extends CommonClassTest
 
 		Document::deleteStoredFlowFiles('TESTREFUSE', $this->document->flow_id);
 		$db->query("DELETE FROM " . MAIN_DB_PREFIX . "einvoicing_lifecycle_msg WHERE element_type = '" . Document::JOURNAL_ELEMENT_TYPE . "' AND element_id = " . ((int) $this->document->id));
-		$this->document->delete($user, 1);
+		$db->query("DELETE FROM " . MAIN_DB_PREFIX . "einvoicing_extrafields WHERE element_type = '" . Document::JOURNAL_ELEMENT_TYPE . "' AND element_id = " . ((int) $this->document->id));
+		// Refused or ignored, the row is not deleted by Document::delete(), see testARefusedOrIgnoredInvoiceIsKept()
+		$db->query("DELETE FROM " . MAIN_DB_PREFIX . "einvoicing_document WHERE rowid = " . ((int) $this->document->id));
 		if ($this->pdp === null) {
 			unset($conf->global->EINVOICING_PDP);
 		} else {
@@ -262,5 +267,122 @@ class RefuseReceivedInvoiceTest extends CommonClassTest
 		$this->assertSame(1, $provider->reopenJournalFlow((int) $this->document->id));
 		$this->assertSame(Document::PROCESSING_TO_VALIDATE, $this->status());
 		$this->assertSame(0, $provider->reopenJournalFlow((int) $this->document->id), 'only an ignored invoice is taken back');
+	}
+
+	/**
+	 * The platform answers on the refusal sent from the journal: the last status message of the row.
+	 *
+	 * @param	string	$validation		'Ok' or 'Error'
+	 * @param	string	$message		What it says
+	 * @return	void
+	 */
+	private function answerRefusal($validation, $message = '')
+	{
+		global $db;
+
+		$resql = $db->query("SELECT rowid FROM " . MAIN_DB_PREFIX . "einvoicing_lifecycle_msg WHERE element_type = '" . Document::JOURNAL_ELEMENT_TYPE . "' AND element_id = " . ((int) $this->document->id) . " ORDER BY rowid DESC LIMIT 1");
+		$obj = $db->fetch_object($resql);
+		$this->assertNotEmpty($obj, 'the refusal sent is recorded');
+		$einvoicing = new EInvoicing($db);
+		$this->assertSame(1, $einvoicing->updateStatusMessageValidation((int) $obj->rowid, '', $validation, $message));
+	}
+
+	/**
+	 * The credit note the vendor sends for an invoice refused from the journal is refused too (issue
+	 * #594), waiting in the journal as once imported: never approved.
+	 *
+	 * @return	void
+	 */
+	public function testTheCreditNoteOfAnInvoiceRefusedFromTheJournalCannotBeAccepted()
+	{
+		global $db, $user;
+
+		$ref = 'SPECIMEN-260506-212250';
+		$creditnote = array('documenttypecode' => '381', 'invoiceRefDocs' => array(array('IssuerAssignedID' => $ref)));
+
+		$this->assertSame(1, $this->provider()->refuseJournalFlow((int) $this->document->id, $this->reason())['res']);
+		$this->answerRefusal('Ok');
+		$this->assertSame((int) $this->document->id, SupplierInvoiceHelper::refusedJournalInvoice($this->siren, $ref));
+		$this->assertSame($ref, SupplierInvoiceHelper::refusedSourceRefOfReceivedCreditNote($creditnote, $this->siren, 0));
+		$this->assertSame('', SupplierInvoiceHelper::refusedSourceRefOfReceivedCreditNote(array('documenttypecode' => '380') + $creditnote, $this->siren, 0), 'only a credit note');
+		$this->assertSame('', SupplierInvoiceHelper::refusedSourceRefOfReceivedCreditNote($creditnote, '900000001', 0), 'only of the same vendor');
+
+		// Imported, the credit note keeps the BT-25 it could not link: it is known as the one of a refused invoice
+		$vendor = new Societe($db);
+		$vendor->name = 'Refuse credit note ' . getmypid();
+		$vendor->fournisseur = 1;
+		$vendor->code_fournisseur = 'auto';
+		$vendor->idprof1 = $this->siren;
+		$vendor->country_id = 1;
+		$this->assertGreaterThan(0, $vendor->create($user), (string) $vendor->error);
+		$invoice = new FactureFournisseur($db);
+		$invoice->socid = $vendor->id;
+		$invoice->type = FactureFournisseur::TYPE_CREDIT_NOTE;
+		$invoice->ref_supplier = 'AV-' . getmypid();
+		$invoice->date = dol_now();
+		$this->assertGreaterThan(0, $invoice->create($user), (string) $invoice->error);
+		$einvoicing = new EInvoicing($db);
+		$einvoicing->insertOrUpdateExtraField($invoice->id, $invoice->element, EInvoicing::EXTRAFIELD_AWAITED_SOURCE_REF, $ref);
+
+		$this->assertSame($ref, SupplierInvoiceHelper::refusedSourceRefOfCreditNote((int) $invoice->id));
+
+		$db->query("DELETE FROM " . MAIN_DB_PREFIX . "einvoicing_extrafields WHERE element_type = '" . $db->escape($invoice->element) . "' AND element_id = " . ((int) $invoice->id));
+		$invoice->delete($user);
+		$vendor->delete($vendor->id, $user);
+	}
+
+	/**
+	 * A refusal the platform rejects was not one: the invoice waits again, and can be refused again.
+	 *
+	 * @return	void
+	 */
+	public function testARefusalThePlatformRejectsLetsTheInvoiceWaitAgain()
+	{
+		$provider = $this->provider();
+		$this->assertSame(1, $provider->refuseJournalFlow((int) $this->document->id, $this->reason())['res']);
+
+		$this->answerRefusal('Error', 'Rejected by the test');
+		$this->assertSame(Document::PROCESSING_TO_VALIDATE, $this->status());
+		$this->assertStringContainsString('Rejected by the test', (string) $this->document->processing_message);
+		$this->assertSame(0, SupplierInvoiceHelper::refusedJournalInvoice($this->siren, 'SPECIMEN-260506-212250'));
+
+		$this->assertSame(1, $provider->refuseJournalFlow((int) $this->document->id, $this->reason())['res']);
+		$this->assertCount(2, $provider->posted);
+	}
+
+	/**
+	 * The platform takes no status on a flow it filed as B2B international: no refusal is sent.
+	 *
+	 * @return	void
+	 */
+	public function testNoRefusalOnAFlowFiledInternational()
+	{
+		global $db;
+
+		$db->query("UPDATE " . MAIN_DB_PREFIX . "einvoicing_document SET processing_rule = '" . EInvoicing::PROCESSING_RULE_INTERNATIONAL . "' WHERE rowid = " . ((int) $this->document->id));
+		$provider = $this->provider();
+
+		$this->assertSame(-1, $provider->refuseJournalFlow((int) $this->document->id, $this->reason())['res']);
+		$this->assertCount(0, $provider->posted);
+		$this->assertSame(Document::PROCESSING_TO_VALIDATE, $this->status());
+		$this->assertSame(1, $provider->ignoreJournalFlow((int) $this->document->id), 'it can still be set aside');
+	}
+
+	/**
+	 * Refused or ignored, a received invoice is not in the accounts: its row and its documents are kept.
+	 *
+	 * @return	void
+	 */
+	public function testARefusedOrIgnoredInvoiceIsKept()
+	{
+		global $user;
+
+		$this->assertSame(1, $this->provider()->ignoreJournalFlow((int) $this->document->id));
+		$this->document->fetch($this->document->id);
+
+		$this->assertTrue($this->document->isKeptForRecord());
+		$this->assertSame(-1, $this->document->delete($user, 1));
+		$this->assertDirectoryExists(Document::flowStorageDir('TESTREFUSE', $this->document->flow_id));
+		$this->assertGreaterThan(0, $this->document->fetch($this->document->id));
 	}
 }

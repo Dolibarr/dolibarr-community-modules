@@ -46,6 +46,8 @@ class ReceivedInvoiceFlow
 	public $xml = '';
 	/** @var array<string,mixed>	Parsed header */
 	public $header = array();
+	/** @var ?string	See refusedSourceRef() */
+	private $refusedSource = null;
 	/** @var array<string,array<string,mixed>>	Parsed lines by key, see Document::flowLineKey() */
 	public $lines = array();
 	/** @var string	Why the document could not be read, as plain text, empty when it could */
@@ -459,6 +461,23 @@ class ReceivedInvoiceFlow
 	}
 
 	/**
+	 * Reference of the invoice this received document corrects, when it is a credit note and we
+	 * refused that invoice, from the journal or once imported (issue #594).
+	 *
+	 * @return	string		Reference of the refused invoice, '' when the rule does not apply
+	 */
+	public function refusedSourceRef()
+	{
+		if ($this->refusedSource === null) {
+			dol_include_once('/einvoicing/class/utils/SupplierInvoiceHelper.class.php');
+			dol_include_once('/einvoicing/class/utils/ReceivedInvoiceVendor.class.php');
+			$this->refusedSource = SupplierInvoiceHelper::refusedSourceRefOfReceivedCreditNote($this->header, ReceivedInvoiceVendor::documentSiren($this->header), $this->vendorId());
+		}
+
+		return $this->refusedSource;
+	}
+
+	/**
 	 * What would make the import stop, said before it is tried.
 	 *
 	 * @return	string[]	Reasons, empty when the import can go
@@ -468,6 +487,11 @@ class ReceivedInvoiceFlow
 		global $langs;
 
 		$reasons = array();
+		// The credit note of an invoice we refused is refused too, never imported (issue #594)
+		$refusedsource = $this->refusedSourceRef();
+		if ($refusedsource !== '') {
+			$reasons[] = $langs->transnoentitiesnoconv("EInvoiceBlockedCreditNoteOfRefusedInvoice", $refusedsource);
+		}
 		if ($this->vendorId() <= 0 && $this->vendorLookup['res'] >= 0 && !getDolGlobalInt('EINVOICING_THIRDPARTIES_AUTO_GENERATION')) {
 			$reasons[] = $langs->transnoentitiesnoconv("EInvoiceBlockedNoVendor");
 		}

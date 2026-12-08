@@ -2667,7 +2667,7 @@ abstract class AbstractPDPProvider
 	{
 		global $conf;
 
-		$sql = "SELECT rowid, flow_id, processing_status FROM ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql = "SELECT rowid, flow_id, processing_status, processing_rule FROM ".MAIN_DB_PREFIX."einvoicing_document";
 		$sql .= " WHERE rowid = ".((int) $rowid);
 		$sql .= " AND entity = ".((int) $conf->entity);
 		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
@@ -2733,6 +2733,10 @@ abstract class AbstractPDPProvider
 		if (!$record || !in_array((string) $record->processing_status, self::journalOpenStatuses(), true)) {
 			return array('res' => 0, 'message' => $langs->transnoentitiesnoconv('EInvoiceFlowNotWaitingForProcessing'));
 		}
+		// The platform takes no status on a flow it filed as B2B international (issue #799)
+		if ((string) $record->processing_rule === EInvoicing::PROCESSING_RULE_INTERNATIONAL) {
+			return array('res' => -1, 'message' => $langs->transnoentitiesnoconv('EInvoiceFlowInternationalNoLifecycle', (string) $record->processing_rule));
+		}
 		$previous = (string) $record->processing_status;
 		// Taken while the refusal is sent: an import or a second refusal started meanwhile finds it busy
 		if (!$this->moveJournalSupplierInvoice((int) $rowid, array($previous), Document::PROCESSING_PROCESSING, null)) {
@@ -2744,6 +2748,7 @@ abstract class AbstractPDPProvider
 		$flow = new ReceivedInvoiceFlow($this->db, $document);
 		$failure = '';
 		$invoice = null;
+		$siren = '';
 		if (!$flow->load($this)) {
 			$failure = $flow->loadError;
 		} else {
@@ -2774,6 +2779,9 @@ abstract class AbstractPDPProvider
 			return array('res' => -1, 'message' => $failure);
 		}
 
+		// What the credit note the vendor sends to close the matter is recognised by: it is refused too
+		$einvoicing->insertOrUpdateExtraField((int) $rowid, Document::JOURNAL_ELEMENT_TYPE, Document::EXTRAFIELD_REFUSED_REF, trim((string) $invoice->ref_supplier));
+		$einvoicing->insertOrUpdateExtraField((int) $rowid, Document::JOURNAL_ELEMENT_TYPE, Document::EXTRAFIELD_REFUSED_SIREN, (string) preg_replace('/\D/', '', (string) $siren));
 		$this->moveJournalSupplierInvoice((int) $rowid, array(Document::PROCESSING_PROCESSING), Document::PROCESSING_REFUSED, $langs->transnoentitiesnoconv('EInvoiceRefusedWithReason', $langs->transnoentitiesnoconv($reasons[$reasonCode]['label'])));
 
 		return array('res' => 1, 'message' => (string) $result['message']);
