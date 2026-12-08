@@ -1247,10 +1247,13 @@ class Document extends CommonObject
 		if ($key === 'tracking_idref') {
 			return $this->getElementNomUrl();
 		}
-		// These fields store text read from a received e-invoice (lifecycle and acknowledgement data, and
-		// the recap the list page builds from them): keep only the plain line and bold tags, escape the
-		// rest, so a row stored before the source escaping was added is rendered inert as well.
-		if (in_array($key, array('recap', 'cdar_lifecycle_label', 'cdar_reason_desc', 'cdar_reason_detail', 'ack_status', 'ack_reason_code', 'ack_info'))) {
+		// These fields store text read from a received e-invoice or answered by the access point (flow
+		// identifiers, lifecycle and acknowledgement data, the recap the list page builds from them): keep
+		// only the plain line and bold tags, escape the rest, so a row stored before the source escaping
+		// was added is rendered inert as well. The core prints as is a value that looks like HTML.
+		if (in_array($key, array('recap', 'cdar_lifecycle_label', 'cdar_reason_desc', 'cdar_reason_detail', 'ack_status', 'ack_reason_code', 'ack_info',
+			'flow_id', 'call_id', 'provider', 'flow_type', 'flow_direction', 'flow_syntax', 'flow_profile', 'processing_rule', 'fk_element_type',
+			'cdar_lifecycle_code', 'cdar_reason_code', 'response_for_debug'), true)) {
 			$value = einvoicingSafeMessageHtml((string) $value);
 		}
 

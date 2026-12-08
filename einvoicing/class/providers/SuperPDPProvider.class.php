@@ -2229,7 +2229,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 
 		$globalres = ($error > 0 ? -1 : 1);
 
-		$globalresultmessage = ($globalres == 1) ? $langs->trans("SyncCompletedSuccessfuly") . ($batchlimit > 0 ? ' <span class="opacitylow">(' . $langs->trans("maxNumberToProcess") . ': ' . $batchlimit . ")</span>" : "") : ($langs->trans("SyncAborted", $i, $limit, ($flow['flowId'] ?? 'N/A')));
+		$globalresultmessage = ($globalres == 1) ? $langs->trans("SyncCompletedSuccessfuly") . ($batchlimit > 0 ? ' <span class="opacitylow">(' . $langs->trans("maxNumberToProcess") . ': ' . $batchlimit . ")</span>" : "") : ($langs->transnoentitiesnoconv("SyncAborted", (string) $i, (string) $limit, dol_escape_htmltag((string) ($flow['flowId'] ?? 'N/A'))));
 
 		dol_syslog(__METHOD__ . " syncFlows end : " . $globalresultmessage, LOG_DEBUG, 0, "_einvoicing");
 
@@ -3180,8 +3180,8 @@ class SuperPDPProvider extends AbstractPDPProvider
 					$vendorName = !empty($object->thirdparty->name) ? $object->thirdparty->name : ('#' . (int) $object->socid);
 					$usedAddress = $cdarHandler->recipientURIID !== '' ? $cdarHandler->recipientURIID : '-';
 					$message .= ' - ' . ($cdarHandler->recipientURIIDOrigin === 'routing'
-						? $langs->trans('CdarAddressRefusedRecordedRouting', $vendorName, $usedAddress)
-						: $langs->trans('CdarAddressRefusedNoRouting', $vendorName, $usedAddress));
+						? $langs->transnoentitiesnoconv('CdarAddressRefusedRecordedRouting', dol_escape_htmltag($vendorName), dol_escape_htmltag($usedAddress))
+						: $langs->transnoentitiesnoconv('CdarAddressRefusedNoRouting', dol_escape_htmltag($vendorName), dol_escape_htmltag($usedAddress)));
 				}
 				return ['res' => $res, 'message' => $message];
 			}

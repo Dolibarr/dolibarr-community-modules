@@ -1745,7 +1745,8 @@ trait CommonProtocol
 			$product->label 	= !empty($lineData['prodname'])
 				? trim(dol_substr($lineData['prodname'], 0, 255))
 				: 'Imported product from supplier invoice (Ref: ' . $lineData['parentDocumentNo'] . ')';
-			$product->description = trim($lineData['proddesc'] ?? '');
+			// Written by the vendor: kept as text, the product card prints a description that looks like HTML as is
+			$product->description = dol_nl2br(dol_escape_htmltag(trim((string) ($lineData['proddesc'] ?? '')), 0, 1));
 			$product->tva_tx 	= (float) ($lineData['rateApplicablePercent'] ?? 0);
 			$product->status 	= 0; // Status not to sell
 			$product->status_buy = 1; // Status to buy
