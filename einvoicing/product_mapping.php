@@ -302,13 +302,12 @@ print '</div><br>';
 // Form to select the flow to work on (prefilled when we come from the synchronization result)
 print '<form method="GET" action="'.$_SERVER["PHP_SELF"].'">';
 print '<div class="inline-block valignmiddle paddingright">'.$langs->trans("flow_id").' ';
-// The incoming flows the module knows about, the ones waiting in the synchronization queue first.
+// The incoming flows of the reception journal, the ones not imported yet first.
 // A combo rather than a plain list: it comes with a search field, and a vendor looking for one of
 // its invoices reads the number, not the identifier the platform gave the flow.
 $flowchoices = array();
-$reasonkeys = array('PRODUCT_NOT_FOUND' => 'ReasonProductNotFoundShort', 'THIRDPARTY_NOT_FOUND' => 'ReasonThirdpartyNotFoundShort', 'SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT' => 'ReasonBadAmountShort');
 foreach (Document::listIncomingFlowsForMapping($db) as $flowchoice) {
-	$reason = $flowchoice['reason'] ? $langs->trans($reasonkeys[$flowchoice['reason']] ?? $flowchoice['reason']) : '';
+	$reason = $flowchoice['reason'] ? $langs->trans($flowchoice['reason']) : '';
 	$flowchoices[$flowchoice['flowid']] = implode(' - ', array_filter(array($flowchoice['flowid'], $flowchoice['ref'],
 		$flowchoice['date'] ? dol_print_date($flowchoice['date'], 'day') : '', dol_trunc($flowchoice['socname'], 40), $reason)));
 }

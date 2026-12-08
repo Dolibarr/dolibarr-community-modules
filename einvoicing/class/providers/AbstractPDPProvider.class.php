@@ -2294,7 +2294,7 @@ abstract class AbstractPDPProvider
 	 * @param	?string		$call_id		Call of the synchronization
 	 * @param	int			$maxToProcess	Ceiling on the flows processed, 0 for none
 	 * @param	int			$onlyRowid		Process only this row of the journal, asked by a user: it is imported whatever the reception mode
-	 * @return	array{index:int,error:int,failed:int,synced:int,processed:int,postponed:int,queued:int,waiting:int,tovalidate:int,actions:array<string,array<string,mixed>>,messages:string[],errors:string[],lastFlowId:string}
+	 * @return	array{index:int,error:int,failed:int,synced:int,processed:int,waiting:int,tovalidate:int,actions:array<string,array<string,mixed>>,messages:string[],errors:string[],lastFlowId:string}
 	 */
 	protected function processCollectedFlows($call_id, $maxToProcess = 0, $onlyRowid = 0)
 	{
@@ -2304,14 +2304,11 @@ abstract class AbstractPDPProvider
 			require_once DOL_DOCUMENT_ROOT . '/core/class/html.form.class.php';	// @phpstan-ignore requireOnce.fileNotFound (PHPStan takes DOL_DOCUMENT_ROOT from install/inc.php of the core, where it is '..')
 			$form = new Form($db);
 		}
-		dol_include_once('/einvoicing/class/einvoicingsyncpending.class.php');
 
-		$out = array('index' => 0, 'error' => 0, 'failed' => 0, 'synced' => 0, 'processed' => 0, 'postponed' => 0, 'queued' => 0, 'waiting' => 0, 'tovalidate' => 0, 'actions' => array(), 'messages' => array(), 'errors' => array(), 'lastFlowId' => '');
+		$out = array('index' => 0, 'error' => 0, 'failed' => 0, 'synced' => 0, 'processed' => 0, 'waiting' => 0, 'tovalidate' => 0, 'actions' => array(), 'messages' => array(), 'errors' => array(), 'lastFlowId' => '');
 		$actions = array();
 		$results_messages = array();
 		$error_messages = array();
-		$providershort = $this->journalProviderName();
-		$syncPending = new EInvoicingSyncPending($db);
 		$continueOnError = getDolGlobalInt('EINVOICING_RECEPTION_CONTINUE_ON_ERROR');
 		$blockedVendors = array();		// Vendors with a supplier invoice that failed in this run, by key
 		$supplierFlowFailed = false;	// A supplier invoice failed in this run, whatever its vendor
@@ -2387,30 +2384,6 @@ abstract class AbstractPDPProvider
 
 				if ($res['res'] < 0) {
 					$failureMessage = (string) $res['message'];
-
-					if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && !empty($res['postponeflow'])) {
-						// This flow could not be read, it stays in the journal and the next synchronization
-						// tries it again, so no invoice is lost. Report it with the action to do and carry on,
-						// instead of stalling the run - and every flow behind it - on a problem that has to be
-						// fixed on the access point side anyway.
-						$postponeCode = (string) ($res['actioncode'] ?? 'POSTPONED');
-						$actions[$postponeCode] = array(
-							'actionurl' => ($res['actionurl'] ?? ''),
-							'actioncode' => $postponeCode,
-							'action' => ($res['action'] ?? ''),
-							// A postponed flow says itself what happened when it can: only the caller knows
-							// whether the document was unreadable or referenced an invoice that is missing.
-							'businessmessage' => (empty($res['businessmessage']) ? $langs->transnoentitiesnoconv("CantReadTheDocumentOfTheImportedInvoice", dol_escape_htmltag((string) $flow['flowId'])) : $res['businessmessage'])
-								. $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help')
-						);
-
-						dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " postponed: " . $res['message'], LOG_WARNING, 0, "_einvoicing");
-						$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . einvoicingSafeMessageHtml((string) $res['message']);
-
-						$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_ERROR, $failureMessage);
-						$out['postponed']++;
-						continue;
-					}
 
 					if (isset($res['action']) && $res['action'] != '') {	// Save the business errors if it is
 						$rescode = $res['actioncode'] ?? '0';
@@ -2491,30 +2464,6 @@ abstract class AbstractPDPProvider
 						}
 					}
 
-					// The skip-and-continue queue is an opt-in alternative, enabled only by the hidden option
-					// EINVOICING_ENABLE_MANUAL_ACTION_QUEUE: the flow is recorded in a persistent manual-action
-					// queue and the batch carries on, the same way the postponed flows above do.
-					if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE')
-						&& in_array($rescode, array('THIRDPARTY_NOT_FOUND', 'PRODUCT_NOT_FOUND', 'DEFAULT_ROUTING_MIXED_UNSET', 'SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT'))) {
-						// Normalize the manual actions the protocol computed (create / associate an existing product / set a default one...) into a compact list the queue renders as icons.
-						$manualactions = array();
-						if (!empty($res['allactiondata']) && is_array($res['allactiondata'])) {
-							foreach ($res['allactiondata'] as $akey => $adata) {
-								if (!empty($adata['url'])) {
-									$manualactions[] = array('key' => $akey, 'url' => $adata['url'], 'label' => ($adata['label'] ?? ''));
-								}
-							}
-						} elseif (!empty($res['actionurl'])) {
-							$manualactions[] = array('key' => ($rescode == 'THIRDPARTY_NOT_FOUND' ? 'createthirdparty' : 'create'), 'url' => $res['actionurl'], 'label' => '');
-						}
-						$syncPending->queueFromFlow($flow, $providershort, $rescode, ($res['message'] ?? ''), $manualactions, $user, ($res['action'] ?? ''), ($res['actiondata'] ?? array()));
-						dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " queued for manual action (" . $rescode . "), synchronization continues.", LOG_WARNING, 0, "_einvoicing");
-						$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " queued for manual action (" . $rescode . "): " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
-						$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_ERROR, $failureMessage);
-						$out['queued']++;
-						continue;
-					}
-
 					dol_syslog(__METHOD__ . " Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], LOG_DEBUG, 0, "_einvoicing");
 					$errormessage = "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']);
 					$results_messages[] = $errormessage;
@@ -2538,14 +2487,6 @@ abstract class AbstractPDPProvider
 					if ($current && $current->processing_status == Document::PROCESSING_PROCESSING) {
 						$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_IMPORTED, null);
 					}
-				}
-
-				// A flow that finally synchronized (or now already exists) leaves the manual-action queue.
-				// When an incoming flow created a supplier invoice, keep the link to it for traceability.
-				// 'res' is a status, not an id: the invoice is the one booked on the flow's document.
-				if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE') && $res['res'] >= 0) {
-					$resolvedElementId = (($flow['flowDirection'] === 'In') ? $this->findSupplierInvoiceByFlowId((string) $flow['flowId']) : 0);
-					$syncPending->resolveByFlowId($flow['flowId'], $providershort, $user, ($resolvedElementId > 0 ? 'invoice_supplier' : ''), $resolvedElementId);
 				}
 			} catch (Exception $e) {
 				$failureMessage = $e->getMessage();
@@ -2616,7 +2557,7 @@ abstract class AbstractPDPProvider
 			$sql = "SELECT processing_status, processing_message, fk_element_id FROM ".MAIN_DB_PREFIX."einvoicing_document WHERE rowid = ".((int) $rowid);
 			$resql = $this->db->query($sql);
 			$obj = $resql ? $this->db->fetch_object($resql) : null;
-			if ($out['error'] > 0 || $out['postponed'] > 0 || $out['queued'] > 0 || !$obj || $obj->processing_status != Document::PROCESSING_IMPORTED) {
+			if ($out['error'] > 0 || !$obj || $obj->processing_status != Document::PROCESSING_IMPORTED) {
 				$result['res'] = -1;
 				$result['message'] = ($obj && (string) $obj->processing_message !== '') ? (string) $obj->processing_message : implode(' ', $out['errors']);
 			} else {

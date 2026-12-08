@@ -1900,8 +1900,6 @@ class SuperPDPProvider extends AbstractPDPProvider
 		$error = 0;
 		$alreadyExist = 0;
 		$syncedFlows = 0;
-		$postponedFlows = 0;	// Flows left unread on purpose, retried on the next run (see 'postponeflow')
-		$pendingQueued = 0;		// Flows recorded in the manual-action queue instead of aborting the whole run
 		$collectedFlows = 0;	// Flows recorded in the reception journal by this run, compared to $maxToProcess
 		$failedFlows = 0;		// Flows that failed while the run went on (EINVOICING_RECEPTION_CONTINUE_ON_ERROR)
 		$waitingFlows = 0;		// Flows left for the next run because a flow they may depend on failed
@@ -2034,8 +2032,6 @@ class SuperPDPProvider extends AbstractPDPProvider
 			$processing = $this->processCollectedFlows($call_id, $maxToProcess);
 			$error += $processing['error'];
 			$syncedFlows = $processing['synced'];
-			$postponedFlows = $processing['postponed'];
-			$pendingQueued = $processing['queued'];
 			$failedFlows = $processing['failed'];
 			$waitingFlows = $processing['waiting'];
 			$toValidateFlows = $processing['tovalidate'];
@@ -2072,17 +2068,6 @@ class SuperPDPProvider extends AbstractPDPProvider
 			$messages[] = $langs->trans("TotalToValidateSync") . ": <b>" . $nbToValidate . "</b>"
 				. ($nbToValidate > 0 ? ' - <a href="' . dol_buildpath('/einvoicing/document_list.php', 1) . '?search_processing_status=' . Document::PROCESSING_TO_VALIDATE . '">' . $langs->trans("EInvoiceShowFlowsToValidate") . '</a>' : '');
 		}
-		if ($postponedFlows > 0) {
-			// Counted apart from the skipped ones: those flows were not stored, they come back next run
-			$messages[] = $langs->trans("TotalPostponedSync") . ": <b>" . $postponedFlows . "</b>";
-		}
-		if ($pendingQueued > 0) {
-			// Flows put in the manual-action queue during this run (a missing product or thirdparty, a supplier
-			// invoice with a different amount): the run carried on instead of stalling on them. Point to the
-			// queue where the manual action is done and the flow retried.
-			$messages[] = $langs->trans("TotalQueuedForManualAction") . ": <b>" . $pendingQueued . "</b> "
-				. '<a href="' . dol_buildpath('/einvoicing/sync_pending_list.php', 1) . '" class="paddingleft">' . $langs->trans("GoToPendingQueue") . ' &rarr;</a>';
-		}
 
 		// Processing result that will be saved in DB
 		$processingResult = '';
@@ -2117,7 +2102,6 @@ class SuperPDPProvider extends AbstractPDPProvider
 			'totalFlows' => $totalFlows,
 			'alreadyExist' => $alreadyExist,
 			'syncedFlows' => $syncedFlows,
-			'pendingQueued' => $pendingQueued,
 			'batchlimit' => $batchlimit,
 			'actions' => $actions,
 			'details' => $results_messages,

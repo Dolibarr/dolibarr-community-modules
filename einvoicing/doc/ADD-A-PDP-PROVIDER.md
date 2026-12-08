@@ -165,8 +165,9 @@ Abstract, so the class does not load without them:
 `syncFlows()`: the synchronization page and the cron read all of these keys; `res` ≤ 0 with `actions`
 is shown as a business warning, without it as a technical error. `syncFlow()`: `res` is 1 for done,
 0 for already known, -1 for a failure. On a business failure set `actioncode` / `action` /
-`actiondata`, which feed the manual-action queue; set `postponeflow` to 1 only when nothing was
-stored for the flow, so dropping it loses nothing.
+`actiondata`, which the synchronization reports and the reception journal keeps as the message of
+the flow; set `postponeflow` to 1 only when nothing was stored for the flow, so dropping it loses
+nothing (read only by a synchronization without the journal, with `EINVOICING_ENABLE_POSTPONE_FLOWS`).
 
 Not abstract but required in practice:
 

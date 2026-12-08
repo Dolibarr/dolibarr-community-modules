@@ -336,14 +336,11 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->cssClass = 'minwidth500';
 
 
-	// Experimental options
-	// EINVOICING_ENABLE_MANUAL_ACTION_QUEUE: This option log import blocked flow with the action to do so we can do it manually later.
-	// Risk: unblocking action in a different order may result in undesirable side effects.
-
-	// Activate postponeflow
+	// Experimental option, for an access point without the reception journal (Esalink)
 	// EINVOICING_ENABLE_POSTPONE_FLOWS: This option postpone flow with the action to do so we can do it manually later.
 	// Risk: very dangerous. continuing to process flows means changing the cursor, and when a new record is save, we lost
 	// all postpone flow that were discarded.
+	// With the reception journal, a flow is stored before it is processed: EINVOICING_RECEPTION_CONTINUE_ON_ERROR goes on with the others instead.
 } elseif (preg_match('/set_(.*)/', $action, $reg)) {
 	$code = $reg[1];
 	$value = (GETPOST($code) ? GETPOST($code) : 1);
