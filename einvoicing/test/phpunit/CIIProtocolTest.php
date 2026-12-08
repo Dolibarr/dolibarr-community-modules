@@ -1663,7 +1663,8 @@ class CIIProtocolTest extends CommonClassTest
 		$fixture = (string) file_get_contents(__DIR__ . '/fixtures/received_documents/cii_credit_note_signed_as_invoice.xml');
 
 		foreach (array(0, 1) as $keepSign) {
-			$conf->global->FACTURE_ENABLE_NEGATIVE_LINES = $keepSign;
+			$conf->global->FACTURE_ENABLE_NEGATIVE_LINES = $keepSign;	// deprecated
+			$conf->global->INVOICE_ENABLE_NEGATIVE_LINES = $keepSign;
 			$conf->global->INVOICE_KEEP_DISCOUNT_LINES_AS_IN_ORIGIN = $keepSign;
 			$documentno = 'EINV1077-' . strtoupper(bin2hex(random_bytes(4)));
 			$xml = str_replace('EINV1077-0001', $documentno, $fixture);

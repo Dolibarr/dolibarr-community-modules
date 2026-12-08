@@ -32,6 +32,7 @@ use horstoeko\zugferd\ZugferdDocumentPdfReader;
 dol_include_once('einvoicing/class/protocols/CIIProtocol.class.php');
 dol_include_once('einvoicing/class/protocols/CommonProtocol.class.php');
 dol_include_once('einvoicing/class/utils/EmbeddedXmlReader.class.php');
+dol_include_once('einvoicing/class/utils/ReceivedXmlLoader.class.php');
 dol_include_once('einvoicing/class/utils/PdfAttachmentExtractor.class.php');
 // Neither vendor/autoload.php nor the two mergers are required here. Both mergers descend from a
 // composer class, and that autoloader refuses to run below the PHP its libraries need, so loading
@@ -446,6 +447,15 @@ class FacturXProtocol extends CIIProtocol
 		// emits. Instantiating that reader is therefore only done on the path that actually uses it,
 		// instead of on every received Factur-X (issue #742).
 		require_once __DIR__ . '/../../vendor/autoload.php';
+
+		// The embedded XML goes through the received-document loader before the library reads the
+		// document: the profile resolver of the bundled library parses XML with no guard against a
+		// DOCTYPE, and a document with one is refused exactly like a malformed one.
+		if (ReceivedXmlLoader::loadString($embeddedXml, __METHOD__)->documentElement === null) {
+			dol_syslog(get_class($this) . '::parseReceivedDocumentWithExternalReader embedded XML refused or malformed, no document imported', LOG_WARNING, 0, '_einvoicing');
+			return array('header' => array(), 'lines' => array(), 'xml' => $embeddedXml);
+		}
+
 		$document = ZugferdDocumentPdfReader::readAndGuessFromFile($tempFile);
 
 		$document->getDocumentInformation($documentno, $documenttypecode, $documentdate, $invoiceCurrency, $taxCurrency, $documentname, $documentlanguage, $effectiveSpecifiedPeriod);

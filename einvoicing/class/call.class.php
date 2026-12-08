@@ -29,6 +29,8 @@ require_once DOL_DOCUMENT_ROOT.'/core/class/commonobject.class.php';
 // getNomUrl() calls dolPrintHTMLForAttribute(), added to the core in Dolibarr 19: the backport is loaded here
 // because a caller outside this module has no reason to know this class needs it.
 require_once __DIR__ . '/../compat/functions.lib.php';
+// showOutputField() needs einvoicingSafeMessageHtml() for processing_result
+require_once __DIR__ . '/../lib/einvoicing.lib.php';
 //require_once DOL_DOCUMENT_ROOT . '/societe/class/societe.class.php';
 //require_once DOL_DOCUMENT_ROOT . '/product/class/product.class.php';
 
@@ -746,6 +748,30 @@ class Call extends CommonObject
 		}
 
 		return $datas;
+	}
+
+	/**
+	 * Return HTML string to show a field into a page, overridden to escape the stored processing result.
+	 *
+	 * processing_result stores messages built from a received e-invoice: keep only the plain line and
+	 * bold tags and escape the rest, so a row stored before the source escaping was added is inert too.
+	 *
+	 * @param  array<string,mixed> $val        Array of properties of field to show
+	 * @param  string             $key        Key of attribute
+	 * @param  string             $value      Preselected value to show
+	 * @param  string             $moreparam  To add more parameters on html tag
+	 * @param  string             $keysuffix  Prefix string to add into name and id of field
+	 * @param  string             $keyprefix  Suffix string to add into name and id of field
+	 * @param  mixed              $morecss    Value for CSS to use (Old usage: May also be a numeric to define a size)
+	 * @return string
+	 */
+	public function showOutputField($val, $key, $value, $moreparam = '', $keysuffix = '', $keyprefix = '', $morecss = '')
+	{
+		if ($key === 'processing_result') {
+			$value = einvoicingSafeMessageHtml((string) $value);
+		}
+
+		return parent::showOutputField($val, $key, $value, $moreparam, $keysuffix, $keyprefix, $morecss);
 	}
 
 	/**
