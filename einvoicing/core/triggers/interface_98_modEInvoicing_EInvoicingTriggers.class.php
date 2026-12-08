@@ -336,6 +336,19 @@ class InterfaceEInvoicingTriggers extends DolibarrTriggers
 							}
 						}
 					}
+				} else {
+					// Out of scope but still Unknown (a draft stored before the status was set at creation):
+					// record the ignore status, as validation did before the scope test above wrapped it.
+					$statusinfo = $einvoicing->fetchLastknownInvoiceStatus($object->id, (string) $object->ref);
+					if ($statusinfo['code'] == $einvoicing::STATUS_UNKNOWN) {
+						$newobject = dol_clone($object, 2);
+						$newobject->ref = (string) $object->newref;
+						$result = $einvoicing->setEInvoiceStatus($newobject, $einvoicing->needEInvoiceManagement($object), '');
+						if ($result < 0) {
+							$this->errors = array_merge($this->errors, $einvoicing->errors);
+							return -1;
+						}
+					}
 				}
 			}
 		}

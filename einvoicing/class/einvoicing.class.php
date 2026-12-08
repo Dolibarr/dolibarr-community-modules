@@ -4816,7 +4816,8 @@ class EInvoicing
 	public function needEInvoiceManagement($object)
 	{
 		global $db;
-		$return = 0;	// By default, no einvoicing.
+		// By default, no einvoicing: a customer outside France falls under e-reporting (see getIgnoreReason()).
+		$return = self::STATUS_IGNORE;
 
 		if (getDolGlobalInt('EINVOICING_USE_BILLING_CONTACT_AS_BUYER')) {
 			// Critical feature to NEVER use !!! VERY BAD PRACTICE (and probably not legal, an invoiced organization MUST be an official thirdparty with prof ID).
