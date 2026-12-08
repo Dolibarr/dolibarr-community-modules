@@ -2922,7 +2922,8 @@ class SuperPDPProvider extends AbstractPDPProvider
 				// Update einvoice status with awaiting validation
 				$einvoicing = new EInvoicing($db);
 				//$einvoicing->insertOrUpdateExtLink($object->id, $object->element, $flowId, EInvoicing::STATUS_AWAITING_VALIDATION, $object->ref);
-				$resStoreStatus = $einvoicing->storeStatusMessage($object->id, $object->element, $statusCode, '', 'out', $flowId, '', '', null, $reasonCode);
+				list($statusElementId, $statusElementType) = $this->statusMessageElement($object);
+				$resStoreStatus = $einvoicing->storeStatusMessage($statusElementId, $statusElementType, $statusCode, '', 'out', $flowId, '', '', null, $reasonCode);
 
 				// Call the API to retrieve flow details and check the validation status.
 				$resource = 'flows/' . $flowId;
@@ -2997,7 +2998,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 					if (empty($object->thirdparty)) {
 						$object->fetch_thirdparty();
 					}
-					$vendorName = !empty($object->thirdparty->name) ? $object->thirdparty->name : ('#' . (int) $object->socid);
+					$vendorName = !empty($object->thirdparty->name) ? $object->thirdparty->name : (($object instanceof ReceivedFlowInvoice && $object->sellerName !== '') ? $object->sellerName : ('#' . (int) $object->socid));
 					$usedAddress = $cdarHandler->recipientURIID !== '' ? $cdarHandler->recipientURIID : '-';
 					$message .= ' - ' . ($cdarHandler->recipientURIIDOrigin === 'routing'
 						? $langs->transnoentitiesnoconv('CdarAddressRefusedRecordedRouting', dol_escape_htmltag($vendorName), dol_escape_htmltag($usedAddress))

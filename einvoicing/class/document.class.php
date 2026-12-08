@@ -97,6 +97,13 @@ class Document extends CommonObject
 	const PROCESSING_IMPORTED = 'imported';			// Processed: the invoice is imported, or the status recorded
 	const PROCESSING_ERROR = 'error';				// The last processing failed, see processing_message
 	const PROCESSING_TO_VALIDATE = 'to_validate';	// Received supplier invoice waiting for a user to import it (reception mode 'validate')
+	/**
+	 * Element type a lifecycle status is recorded with when it is about a row of the reception journal
+	 */
+	const JOURNAL_ELEMENT_TYPE = 'einvoicing_document';
+
+	const PROCESSING_REFUSED = 'refused';			// Received supplier invoice refused without being imported: the refusal was sent to the vendor
+	const PROCESSING_IGNORED = 'ignored';			// Received supplier invoice ignored by a user, never imported nor answered
 
 	/**
 	 *  'type' field format:
@@ -178,7 +185,7 @@ class Document extends CommonObject
 		"fk_user_modif" => array("type" => "integer:User:user/class/user.class.php", "label" => "UserModif", "picto" => "user", "enabled" => "1", 'position' => 511, 'notnull' => -1, "visible" => "-2", "csslist" => "tdoverflowmax150",),
 		"response_for_debug" => array("type" => "text", "label" => "RetreivedMessage", "enabled" => "1", 'position' => 700, 'notnull' => 0, "visible" => "-1", "comment" => "Full response body (JSON) of flow"),
 		"xml_data" => array("type" => "text", "label" => "XmlData", "enabled" => "1", 'position' => 701, 'notnull' => 0, "visible" => "0", "comment" => "Document XML data (without PDF)"),
-		"processing_status" => array("type" => "varchar(16)", "label" => "EInvoiceProcessingStatus", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 160, 'notnull' => 0, "visible" => "1", "index" => "1", "arrayofkeyval" => array('docs_pending' => 'EInvoiceProcessingDocsPending', 'received' => 'EInvoiceProcessingReceived', 'to_validate' => 'EInvoiceProcessingToValidate', 'processing' => 'EInvoiceProcessingProcessing', 'imported' => 'EInvoiceProcessingImported', 'error' => 'EInvoiceProcessingError'), "comment" => "Where the flow stands in the reception journal: docs_pending, received, to_validate, processing, imported, error"),
+		"processing_status" => array("type" => "varchar(16)", "label" => "EInvoiceProcessingStatus", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 160, 'notnull' => 0, "visible" => "1", "index" => "1", "arrayofkeyval" => array('docs_pending' => 'EInvoiceProcessingDocsPending', 'received' => 'EInvoiceProcessingReceived', 'to_validate' => 'EInvoiceProcessingToValidate', 'processing' => 'EInvoiceProcessingProcessing', 'imported' => 'EInvoiceProcessingImported', 'error' => 'EInvoiceProcessingError', 'refused' => 'EInvoiceProcessingRefused', 'ignored' => 'EInvoiceProcessingIgnored'), "comment" => "Where the flow stands in the reception journal: docs_pending, received, to_validate, processing, imported, error, refused, ignored"),
 		"processing_message" => array("type" => "text", "label" => "EInvoiceProcessingMessage", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 161, 'notnull' => 0, "visible" => "-1", "comment" => "Last message of the processing, the business error to solve"),
 		"nb_attempts" => array("type" => "integer", "label" => "EInvoiceProcessingAttempts", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 162, 'notnull' => 0, "visible" => "-1", "comment" => "Number of processing attempts"),
 		"date_lastattempt" => array("type" => "datetime", "label" => "EInvoiceProcessingLastAttempt", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 163, 'notnull' => 0, "visible" => "-1", "comment" => "Date of the last processing attempt"),
@@ -735,6 +742,8 @@ class Document extends CommonObject
 			self::PROCESSING_PROCESSING => 'status7',
 			self::PROCESSING_IMPORTED => 'status4',
 			self::PROCESSING_ERROR => 'status8',
+			self::PROCESSING_REFUSED => 'status9',
+			self::PROCESSING_IGNORED => 'status5',
 		);
 		$labels = array(
 			self::PROCESSING_DOCS_PENDING => 'EInvoiceProcessingDocsPending',
@@ -743,6 +752,8 @@ class Document extends CommonObject
 			self::PROCESSING_PROCESSING => 'EInvoiceProcessingProcessing',
 			self::PROCESSING_IMPORTED => 'EInvoiceProcessingImported',
 			self::PROCESSING_ERROR => 'EInvoiceProcessingError',
+			self::PROCESSING_REFUSED => 'EInvoiceProcessingRefused',
+			self::PROCESSING_IGNORED => 'EInvoiceProcessingIgnored',
 		);
 		$label = isset($labels[$status]) ? $langs->trans($labels[$status]) : dol_escape_htmltag($status);
 		$title = ((string) $message !== '') ? $label.' - '.(string) $message : $label;
@@ -774,6 +785,19 @@ class Document extends CommonObject
 	{
 		return $this->flow_type == 'SupplierInvoice' && $this->flow_direction == 'In'
 			&& in_array((string) $this->processing_status, array(self::PROCESSING_DOCS_PENDING, self::PROCESSING_RECEIVED, self::PROCESSING_TO_VALIDATE, self::PROCESSING_PROCESSING, self::PROCESSING_ERROR), true);
+	}
+
+	/**
+	 * Whether the flow is a received supplier invoice that was not imported: waiting, refused or ignored.
+	 * Such a flow is seen on the screen of the received invoice.
+	 *
+	 * @return	bool
+	 */
+	public function isReceivedInvoiceNotImported()
+	{
+		return $this->isWaitingReceivedInvoice()
+			|| ($this->flow_type == 'SupplierInvoice' && $this->flow_direction == 'In'
+				&& in_array((string) $this->processing_status, array(self::PROCESSING_REFUSED, self::PROCESSING_IGNORED), true));
 	}
 
 	/**

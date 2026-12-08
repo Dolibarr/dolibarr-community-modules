@@ -1364,6 +1364,22 @@ abstract class AbstractPDPProvider
 	}
 
 	/**
+	 * Object a status sent is recorded on: the invoice itself, or for a received invoice refused before it
+	 * was imported, the row of the reception journal it waits in.
+	 *
+	 * @param	object	$object		Invoice the status is about
+	 * @return	array{0:int,1:string}	Id and element type, as storeStatusMessage() takes them
+	 */
+	protected function statusMessageElement($object)
+	{
+		if ($object instanceof ReceivedFlowInvoice) {
+			return array((int) $object->journalRowid, Document::JOURNAL_ELEMENT_TYPE);
+		}
+
+		return array((int) $object->id, (string) $object->element);
+	}
+
+	/**
 	 * Add an event/action record to track changes or activities related to an object
 	 *
 	 * @param   string      $eventType 	The type of event
@@ -1397,9 +1413,12 @@ abstract class AbstractPDPProvider
 		$actioncomm->authorid = $user->id;
 		$actioncomm->userownerid = $user->id;
 		// Dolibarr 18 writes fk_element only, 22 and later read elementid: both, or the event is not linked.
-		$actioncomm->fk_element = $object->id;	// @phan-suppress-current-line PhanDeprecatedProperty
-		$actioncomm->elementid = $object->id;
-		$actioncomm->elementtype = $object->element;
+		// A received invoice that is not in Dolibarr has nothing to be linked to: the event stays on its vendor.
+		if (!($object instanceof ReceivedFlowInvoice)) {
+			$actioncomm->fk_element = $object->id;	// @phan-suppress-current-line PhanDeprecatedProperty
+			$actioncomm->elementid = $object->id;
+			$actioncomm->elementtype = $object->element;
+		}
 
 		$res = $actioncomm->create($user);
 
@@ -2625,6 +2644,173 @@ abstract class AbstractPDPProvider
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Statuses of a received supplier invoice of the journal a user may still act on: import it, refuse
+	 * it, or set it aside.
+	 *
+	 * @return	string[]
+	 */
+	public static function journalOpenStatuses()
+	{
+		return array(Document::PROCESSING_RECEIVED, Document::PROCESSING_TO_VALIDATE, Document::PROCESSING_ERROR);
+	}
+
+	/**
+	 * Read a received supplier invoice of the reception journal of this access point and this entity.
+	 *
+	 * @param	int		$rowid		Row of the journal
+	 * @return	?object				Its row, null when it is not one
+	 */
+	protected function fetchJournalSupplierInvoice($rowid)
+	{
+		global $conf;
+
+		$sql = "SELECT rowid, flow_id, processing_status FROM ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " WHERE rowid = ".((int) $rowid);
+		$sql .= " AND entity = ".((int) $conf->entity);
+		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
+		$sql .= " AND flow_type = 'SupplierInvoice' AND flow_direction = 'In'";
+		$resql = $this->db->query($sql);
+		$obj = $resql ? $this->db->fetch_object($resql) : null;
+
+		return $obj ?: null;
+	}
+
+	/**
+	 * Move a received supplier invoice of the journal from one of the given statuses to another one.
+	 * Only one request does it: two clicks, or a synchronization at the same time, find it moved already.
+	 *
+	 * @param	int			$rowid		Row of the journal
+	 * @param	string[]	$from		Statuses it may be in
+	 * @param	string		$to			Status it goes to
+	 * @param	?string		$message	Message of the journal, null for none
+	 * @return	bool					True when this request moved it
+	 */
+	protected function moveJournalSupplierInvoice($rowid, array $from, $to, $message)
+	{
+		$sql = "UPDATE ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " SET processing_status = '".$this->db->escape($to)."'";
+		$sql .= ", processing_message = ".($message === null ? "NULL" : "'".$this->db->escape(dol_trunc(Document::journalMessage($message), 65000, 'right', 'UTF-8', 1))."'");
+		$sql .= " WHERE rowid = ".((int) $rowid);
+		$sql .= " AND processing_status IN ('".implode("', '", array_map(array($this->db, 'escape'), $from))."')";
+		$resql = $this->db->query($sql);
+
+		return $resql && $this->db->affected_rows($resql) == 1;
+	}
+
+	/**
+	 * Refuse a received supplier invoice of the reception journal without importing it: the refusal
+	 * (status 210) goes to its vendor, read from the document received, and is recorded on the row of
+	 * the journal, which is then 'refused'.
+	 *
+	 * An invoice need not be in Dolibarr to be refused: the access point finds it by the SIREN of its
+	 * vendor, its number and its date. Importing invoices sent in bulk by a dishonest vendor only to
+	 * refuse them would write them in the accounts.
+	 *
+	 * @param	int		$rowid			Row of the journal
+	 * @param	string	$reasonCode		Reason of the refusal, one of those of status 210
+	 * @return	array{res:int,message:string}	res 1 refused, 0 not waiting any more (refused, imported, taken by a synchronization), -1 failed: the invoice waits as before
+	 */
+	public function refuseJournalFlow($rowid, $reasonCode)
+	{
+		global $langs;
+
+		$langs->load('einvoicing@einvoicing');
+		dol_include_once('/einvoicing/class/einvoicing.class.php');
+		dol_include_once('/einvoicing/class/utils/ReceivedInvoiceFlow.class.php');
+		dol_include_once('/einvoicing/class/utils/ReceivedInvoiceVendor.class.php');
+		dol_include_once('/einvoicing/class/utils/ReceivedFlowInvoice.class.php');
+
+		$einvoicing = new EInvoicing($this->db);
+		$reasons = $einvoicing->getReasonsByStatus(EInvoicing::STATUS_REFUSED, 0);
+		if ((string) $reasonCode === '' || !isset($reasons[$reasonCode])) {
+			return array('res' => -1, 'message' => $langs->transnoentitiesnoconv('EInvoiceRefuseReasonRequired'));
+		}
+
+		$record = $this->fetchJournalSupplierInvoice($rowid);
+		if (!$record || !in_array((string) $record->processing_status, self::journalOpenStatuses(), true)) {
+			return array('res' => 0, 'message' => $langs->transnoentitiesnoconv('EInvoiceFlowNotWaitingForProcessing'));
+		}
+		$previous = (string) $record->processing_status;
+		// Taken while the refusal is sent: an import or a second refusal started meanwhile finds it busy
+		if (!$this->moveJournalSupplierInvoice((int) $rowid, array($previous), Document::PROCESSING_PROCESSING, null)) {
+			return array('res' => 0, 'message' => $langs->transnoentitiesnoconv('EInvoiceFlowNotWaitingForProcessing'));
+		}
+
+		$document = new Document($this->db);
+		$document->fetch((int) $rowid);
+		$flow = new ReceivedInvoiceFlow($this->db, $document);
+		$failure = '';
+		$invoice = null;
+		if (!$flow->load($this)) {
+			$failure = $flow->loadError;
+		} else {
+			$invoice = ReceivedFlowInvoice::fromFlow($this->db, $flow);
+			$siren = ReceivedInvoiceVendor::documentSiren($flow->header);
+			if ($siren === '' && is_object($invoice->thirdparty)) {
+				$siren = (string) $invoice->thirdparty->idprof1;
+			}
+			if ($invoice->ref_supplier === '' || empty($invoice->date) || $siren === '') {
+				// What the access point finds the invoice by: without it, the refusal would only be refused
+				$failure = $langs->transnoentitiesnoconv('EInvoiceRefuseMissingIdentifiers');
+			}
+		}
+
+		$result = array('res' => 1, 'message' => '');
+		if ($failure === '' && is_object($invoice)) {
+			// A refusal is never sent twice: a deposit on the access point cannot be taken back
+			if (!$einvoicing->hasLiveStatusMessage((int) $rowid, Document::JOURNAL_ELEMENT_TYPE, EInvoicing::STATUS_REFUSED)) {
+				$result = $this->sendStatusMessage($invoice, EInvoicing::STATUS_REFUSED, $reasonCode);
+			}
+			if ($result['res'] < 0) {
+				$failure = (string) $result['message'];
+			}
+		}
+
+		if ($failure !== '') {
+			$this->moveJournalSupplierInvoice((int) $rowid, array(Document::PROCESSING_PROCESSING), $previous, $langs->transnoentitiesnoconv('EInvoiceRefuseFailed').' '.dol_string_nohtmltag($failure));
+			return array('res' => -1, 'message' => $failure);
+		}
+
+		$this->moveJournalSupplierInvoice((int) $rowid, array(Document::PROCESSING_PROCESSING), Document::PROCESSING_REFUSED, $langs->transnoentitiesnoconv('EInvoiceRefusedWithReason', $langs->transnoentitiesnoconv($reasons[$reasonCode]['label'])));
+
+		return array('res' => 1, 'message' => (string) $result['message']);
+	}
+
+	/**
+	 * Ignore a received supplier invoice of the reception journal: it is neither imported nor answered,
+	 * and stays in the journal, where it can be taken back.
+	 *
+	 * @param	int		$rowid		Row of the journal
+	 * @return	int					1 ignored, 0 not waiting any more
+	 */
+	public function ignoreJournalFlow($rowid)
+	{
+		$record = $this->fetchJournalSupplierInvoice($rowid);
+		if (!$record) {
+			return 0;
+		}
+
+		return $this->moveJournalSupplierInvoice((int) $rowid, self::journalOpenStatuses(), Document::PROCESSING_IGNORED, null) ? 1 : 0;
+	}
+
+	/**
+	 * Take back a received supplier invoice ignored: it waits for a user again, whatever the reception
+	 * mode, since a user set it aside.
+	 *
+	 * @param	int		$rowid		Row of the journal
+	 * @return	int					1 taken back, 0 not ignored
+	 */
+	public function reopenJournalFlow($rowid)
+	{
+		$record = $this->fetchJournalSupplierInvoice($rowid);
+		if (!$record) {
+			return 0;
+		}
+
+		return $this->moveJournalSupplierInvoice((int) $rowid, array(Document::PROCESSING_IGNORED), Document::PROCESSING_TO_VALIDATE, null) ? 1 : 0;
 	}
 
 	/**

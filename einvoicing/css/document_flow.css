@@ -59,6 +59,17 @@
 	min-width: 520px;
 	max-width: 90vw;
 }
+/* An action aside (Ignore): outlined, so it never looks like the action of the screen */
+div.tabsAction .butAction.flowactionsecondary {
+	background: transparent;
+	color: var(--colortextlink, #0a1464) !important;	/* The core sets the colour of .butAction with !important */
+	border: 1px solid var(--colortextlink, #0a1464);
+	box-shadow: none;
+}
+div.tabsAction .butAction.flowactionsecondary:hover {
+	background: var(--colorbacklinepairhover, rgba(0, 0, 0, 0.06));
+	box-shadow: none;
+}
 .flowdialog::backdrop {
 	background: rgba(0, 0, 0, 0.3);
 }

@@ -448,6 +448,16 @@ document.addEventListener('DOMContentLoaded', function () {
 		});
 	});
 
+	// A button opening the dialog it names
+	Array.prototype.forEach.call(document.querySelectorAll('[data-flowopen]'), function (button) {
+		var dialog = document.getElementById(button.dataset.flowopen);
+		if (dialog) {
+			button.addEventListener('click', function () {
+				dialog.showModal();
+			});
+		}
+	});
+
 	var assignDialog = document.getElementById('flowassigndialog');
 	var assignPicker = assignDialog ? picker(assignDialog.querySelector('.flowpicker')) : null;
 	function openAssign() {

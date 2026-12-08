@@ -86,6 +86,7 @@ include_once __DIR__.'/lib/einvoicing_document.lib.php';
 include_once __DIR__.'/lib/xmlhighlight.lib.php';
 
 include_once __DIR__.'/class/utils/ReceivedInvoiceFlow.class.php';
+include_once __DIR__.'/class/einvoicing.class.php';
 
 // Load translation files required by the page
 $langs->loadLangs(array("einvoicing@einvoicing", "bills", "products", "companies", "other"));
@@ -153,6 +154,40 @@ if ($docname !== '') {
 $flow = new ReceivedInvoiceFlow($db, $object);
 $canimport = $permissiontoimport && is_object($provider) && $provider->supportsReceptionJournal()
 	&& ReceivedInvoiceFlow::providerShortName($provider) == $object->provider && $flow->isOpen();
+
+// Refusing, setting aside and taking back act on the journal of the access point, as the import does
+$canrefuse = $permissiontoimport && is_object($provider) && $provider->supportsReceptionJournal()
+	&& ReceivedInvoiceFlow::providerShortName($provider) == $object->provider;
+
+if ($action == 'refuse' && $canrefuse && $flow->isOpen()) {
+	$result = $provider->refuseJournalFlow((int) $object->id, GETPOST('statusReason', 'aZ09'));
+	if ($result['res'] > 0) {
+		setEventMessages($langs->trans("EInvoiceFlowRefused"), null, 'mesgs');
+		if ($result['message'] !== '') {
+			setEventMessages(dol_escape_htmltag(Document::journalMessage($result['message'])), null, 'warnings');
+		}
+	} elseif ($result['res'] == 0) {
+		setEventMessages(dol_escape_htmltag(Document::journalMessage($result['message'])), null, 'warnings');
+	} else {
+		setEventMessages($langs->trans("EInvoiceRefuseFailed"), array(dol_escape_htmltag(Document::journalMessage($result['message']))), 'errors');
+	}
+	header("Location: ".$selfurl);
+	exit;
+}
+if ($action == 'ignore' && $canrefuse && $flow->isOpen()) {
+	if ($provider->ignoreJournalFlow((int) $object->id) > 0) {
+		setEventMessages($langs->trans("EInvoiceFlowIgnored"), null, 'mesgs');
+	}
+	header("Location: ".$selfurl);
+	exit;
+}
+if ($action == 'reopen' && $canrefuse && $object->processing_status == Document::PROCESSING_IGNORED) {
+	if ($provider->reopenJournalFlow((int) $object->id) > 0) {
+		setEventMessages($langs->trans("EInvoiceFlowReopened"), null, 'mesgs');
+	}
+	header("Location: ".$selfurl);
+	exit;
+}
 
 $importresult = null;
 if ($action == 'import' && $canimport) {
@@ -356,6 +391,17 @@ if ((int) $object->nb_attempts > 0) {
 	}
 	print '</td></tr>';
 }
+// The statuses sent about it while it was not in Dolibarr: its refusal
+$resqlstatus = $db->query("SELECT lc_status, lc_reason_code, lc_validation_status, date_creation FROM ".MAIN_DB_PREFIX."einvoicing_lifecycle_msg WHERE element_type = '".$db->escape(Document::JOURNAL_ELEMENT_TYPE)."' AND element_id = ".((int) $object->id)." AND LOWER(direction) = 'out' ORDER BY rowid DESC");
+while ($resqlstatus && ($objstatus = $db->fetch_object($resqlstatus))) {
+	$einvoicingstatus = new EInvoicing($db);
+	print '<tr><td>'.$langs->trans("EInvoiceStatusSent").'</td><td>'.dol_escape_htmltag($einvoicingstatus->getStatusLabel((int) $objstatus->lc_status));
+	print ' <span class="opacitymedium">- '.dol_print_date($db->jdate($objstatus->date_creation), 'dayhour', 'tzuser');
+	if ((string) $objstatus->lc_validation_status !== '') {
+		print ' - '.$langs->trans("ResultOnAP").': '.dol_escape_htmltag((string) $objstatus->lc_validation_status);
+	}
+	print '</span></td></tr>';
+}
 print '</table>';
 print '</div>';
 
@@ -415,8 +461,21 @@ if ($existinginvoice) {
 	print '<div class="warning">'.$langs->transnoentitiesnoconv("EInvoiceFlowAlreadyImportedAs", $existinginvoice->getNomUrl(1)).'</div>';
 }
 
-// The single action of the screen. Greyed, saying why, while the import would stop for sure.
+// The actions of the screen. Import is greyed, saying why, while the import would stop for sure.
 print '<div class="tabsAction" id="flowactions">';
+if ($isopen && $canrefuse) {
+	print '<button type="button" class="butActionDelete" data-flowopen="flowrefusedialog">'.$langs->trans("EInvoiceRefuseFlow").'</button>';
+	// Tooltip of the core: its title is HTML, so the plain text is escaped once for it and once for the attribute
+	// A way aside, not the action of the screen: drawn as secondary, Import stays the one action
+	print '<button type="button" class="butAction flowactionsecondary classfortooltip" data-flowopen="flowignoredialog" title="'.dol_escape_htmltag(dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceIgnoreFlowTooltip"))).'">'.$langs->trans("EInvoiceIgnoreFlow").'</button>';
+}
+if ($object->processing_status == Document::PROCESSING_IGNORED && $canrefuse) {
+	print '<form method="POST" action="'.$selfurl.'" class="inline-block">';
+	print '<input type="hidden" name="token" value="'.newToken().'">';
+	print '<input type="hidden" name="action" value="reopen">';
+	print '<button type="submit" class="butAction">'.$langs->trans("EInvoiceReopenFlow").'</button>';
+	print '</form>';
+}
 if ($isopen) {
 	$blocked = !empty($blockers);
 	if ($canimport) {
@@ -432,6 +491,44 @@ if ($isopen) {
 	}
 }
 print '</div>';
+
+if ($isopen && $canrefuse) {
+	// Refuse: the reason is required, the refusal goes to the vendor and cannot be taken back
+	$einvoicing = new EInvoicing($db);
+	print '<dialog id="flowrefusedialog" class="flowdialog" aria-labelledby="flowrefusetitle">';
+	print '<form method="POST" action="'.$selfurl.'">';
+	print '<input type="hidden" name="token" value="'.newToken().'">';
+	print '<input type="hidden" name="action" value="refuse">';
+	print '<div class="flowdialogtitle" id="flowrefusetitle">'.$langs->trans("EInvoiceRefuseFlow").'</div>';
+	print '<p>'.$langs->transnoentitiesnoconv("EInvoiceRefuseFlowHelp", dol_escape_htmltag((string) $object->ref)).'</p>';
+	print '<label for="flowrefusereason">'.$langs->trans("SelectStatusReason").'</label><br>';
+	print '<select id="flowrefusereason" name="statusReason" class="flat minwidth300" required>';
+	print '<option value=""></option>';
+	foreach ((array) $einvoicing->getReasonsByStatus(EInvoicing::STATUS_REFUSED, 1) as $reasoncode => $reason) {
+		print '<option value="'.dol_escape_htmltag($reasoncode).'" title="'.dol_escape_htmltag($langs->trans($reason['desc'])).'">'.dol_escape_htmltag($langs->trans($reason['label'])).'</option>';
+	}
+	print '</select>';
+	print '<div class="flowdialogbuttons">';
+	print '<button type="button" class="button button-cancel flowdialogcancel">'.$langs->trans("Cancel").'</button>';
+	print '<button type="submit" class="button butActionDelete">'.$langs->trans("EInvoiceRefuseFlowConfirm").'</button>';
+	print '</div>';
+	print '</form>';
+	print '</dialog>';
+
+	// Ignore: nothing goes to the vendor, the invoice can be taken back
+	print '<dialog id="flowignoredialog" class="flowdialog" aria-labelledby="flowignoretitle">';
+	print '<form method="POST" action="'.$selfurl.'">';
+	print '<input type="hidden" name="token" value="'.newToken().'">';
+	print '<input type="hidden" name="action" value="ignore">';
+	print '<div class="flowdialogtitle" id="flowignoretitle">'.$langs->trans("EInvoiceIgnoreFlow").'</div>';
+	print '<p>'.$langs->trans("EInvoiceIgnoreFlowHelp").'</p>';
+	print '<div class="flowdialogbuttons">';
+	print '<button type="button" class="button button-cancel flowdialogcancel">'.$langs->trans("Cancel").'</button>';
+	print '<button type="submit" class="button">'.$langs->trans("EInvoiceIgnoreFlow").'</button>';
+	print '</div>';
+	print '</form>';
+	print '</dialog>';
+}
 
 // Lines
 if (!empty($flow->lines)) {

@@ -1406,3 +1406,22 @@ EInvoicingUntdid4451TRR=Tarif demandé
 EInvoicingUntdid4451TXD=Déclaration fiscale
 EInvoicingUntdid4451WHI=Instruction/information d'entrepôt
 EInvoicingUntdid4451ZZZ=Défini mutuellement
+
+# Refuse or ignore a received invoice not imported
+EInvoiceFlowIgnored=La facture est ignorée.
+EInvoiceFlowRefused=Le refus est envoyé au fournisseur.
+EInvoiceFlowReopened=La facture attend de nouveau sa validation.
+EInvoiceIgnoreFlow=Ignorer
+EInvoiceIgnoreFlowHelp=La facture n'est ni importée ni refusée : rien n'est envoyé à son fournisseur. Elle reste dans la liste des documents avec l'état « Ignorée », d'où elle peut être reprise.
+EInvoiceIgnoreFlowTooltip=Ni importée ni refusée : la facture sort des factures en attente, et rien n'est envoyé à son fournisseur. Elle peut être reprise à tout moment.
+EInvoiceProcessingIgnored=Ignorée
+EInvoiceProcessingRefused=Refusée
+EInvoiceRefusedWithReason=Refusée : %s
+EInvoiceRefuseFailed=Le refus n'a pas pu être envoyé, la facture reste en attente.
+EInvoiceRefuseFlow=Refuser
+EInvoiceRefuseFlowConfirm=Refuser la facture
+EInvoiceRefuseFlowHelp=Le refus de la facture %s est envoyé à son fournisseur par la plateforme agréée, avec le motif choisi ci-dessous. Il ne peut pas être annulé. La facture n'est pas importée, elle reste dans la liste des documents avec l'état « Refusée ».
+EInvoiceRefuseMissingIdentifiers=Il manque à la facture reçue son numéro, sa date ou le SIREN de son fournisseur : la plateforme agréée ne pourrait pas retrouver la facture visée par le refus.
+EInvoiceRefuseReasonRequired=Choisissez le motif du refus.
+EInvoiceReopenFlow=Reprendre
+EInvoiceStatusSent=Statut envoyé

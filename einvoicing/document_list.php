@@ -1471,7 +1471,7 @@ while ($i < $imaxinloop) {
 					print '</span>';
 				} elseif ($key == 'processing_status') {
 					print Document::processingStatusBadge((string) $object->processing_status, (string) $object->processing_message);
-				} elseif ($key == 'flow_id' && $object->isWaitingReceivedInvoice()) {
+				} elseif ($key == 'flow_id' && $object->isReceivedInvoiceNotImported()) {
 					// A received invoice not imported yet opens on the screen of the flow, where it can be imported
 					print '<a href="'.dol_buildpath('/einvoicing/document_flow.php', 1).'?id='.((int) $object->id).'">'.dol_escape_htmltag((string) $object->flow_id).'</a>';
 				} elseif ($key == 'flow_type') {

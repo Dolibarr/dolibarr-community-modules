@@ -48,7 +48,7 @@ function documentPrepareHead($object)
 	$h++;
 
 	// A received supplier invoice waiting in the reception journal: what the import would do with it
-	if (method_exists($object, 'isWaitingReceivedInvoice') && $object->isWaitingReceivedInvoice()) {
+	if (method_exists($object, 'isReceivedInvoiceNotImported') && $object->isReceivedInvoiceNotImported()) {
 		$head[$h][0] = dol_buildpath("/einvoicing/document_flow.php", 1) . '?id=' . $object->id;
 		$head[$h][1] = $langs->trans("EInvoiceReceivedFlow");
 		$head[$h][2] = 'flow';
