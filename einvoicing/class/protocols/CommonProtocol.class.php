@@ -603,6 +603,9 @@ trait CommonProtocol
 	 * vendor of a flow (see einvoicing/product_mapping.php) answers it the way the import does and
 	 * not with a lookup of its own that would drift from it.
 	 *
+	 * A vendor whose invoices carry no SIREN nor VAT number is found by its electronic address (BT-34),
+	 * when a user chose it once for that address (see EInvoicingMatch).
+	 *
 	 * A name is not an identity (BT-27 and BT-28 are descriptive), so it is not a criteria here: the
 	 * fuzzy match on it stays step 3 of the import, behind its hidden option.
 	 *
@@ -714,6 +717,16 @@ trait CommonProtocol
 					}
 				}
 			}
+		}
+
+		// Last: the vendor a user attached an invoice carrying no SIREN nor VAT number to, remembered on
+		// its electronic address (BT-34). Only such an invoice remembers it, see ReceivedInvoiceFlow::setVendor().
+		require_once __DIR__ . '/../utils/EInvoicingMatch.class.php';
+		$addressKey = EInvoicingMatch::addressKey((string) ($sellerInfo['sellerCommunicationUri'] ?? ''), (string) ($sellerInfo['sellerCommunicationUriScheme'] ?? ''));
+		$socid = EInvoicingMatch::find($db, EInvoicingMatch::OBJECT_THIRDPARTY, 0, EInvoicingMatch::TYPE_ADDRESS, $addressKey);
+		if ($socid > 0) {
+			dol_syslog(__METHOD__ . ' Found thirdparty by the electronic address remembered for it: ' . $socid);
+			return array('res' => $socid, 'message' => 'Thirdparty found by the electronic address remembered for it', 'candidates' => array());
 		}
 
 		return array('res' => 0, 'message' => 'No thirdparty found for the identifiers of the seller', 'candidates' => array());
@@ -1481,6 +1494,19 @@ trait CommonProtocol
 				dol_syslog(__METHOD__ . ' Found product by prodsellerid or prodname as ref_fourn: ' . $obj->rowid);
 				return array('res' => $obj->rowid, 'message' => 'Product found by prodsellerid');
 				// No match found, continue to next step
+			}
+		}
+
+		// Then what a user matched once, on the screen of a received invoice, for a line of this vendor
+		// without vendor reference: its GTIN, else its label and unit (see EInvoicingMatch).
+		$supplierIdForMatch = (int) ($lineData['supplierId'] ?? 0);
+		if ($supplierIdForMatch > 0 && $sellerref === '') {
+			require_once __DIR__ . '/../utils/EInvoicingMatch.class.php';
+			$lineMatchKey = EInvoicingMatch::lineKey($lineData);
+			$productId = ($lineMatchKey['type'] !== '') ? EInvoicingMatch::find($db, EInvoicingMatch::OBJECT_PRODUCT, $supplierIdForMatch, $lineMatchKey['type'], $lineMatchKey['key']) : 0;
+			if ($productId > 0) {
+				dol_syslog(__METHOD__ . ' Found product by the match remembered on its ' . $lineMatchKey['type'] . ': ' . $productId);
+				return array('res' => $productId, 'message' => 'Product found by the match remembered on its ' . $lineMatchKey['type'], 'matchtype' => 'remembered');
 			}
 		}
 

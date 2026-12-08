@@ -26,6 +26,7 @@
 require_once __DIR__.'/../document.class.php';
 require_once __DIR__.'/../protocols/ProtocolManager.class.php';
 require_once __DIR__.'/ReceivedInvoiceVendor.class.php';
+require_once __DIR__.'/EInvoicingMatch.class.php';
 
 /**
  * Everything is read from the documents stored when the flow was collected: the access point is not
@@ -219,41 +220,40 @@ class ReceivedInvoiceFlow
 	}
 
 	/**
-	 * What the product of a line is remembered on for the vendor: its vendor reference, else its label.
+	 * What the product of a line is remembered on for the vendor: its vendor reference, as a buying price
+	 * of the vendor, else its GTIN, else its label and unit, as a match of the module (EInvoicingMatch).
 	 *
 	 * @param	string	$key	Key of the line
-	 * @return	array{type:string,value:string}		type 'ref', 'label', or '' when the line has neither (or a label too long to be stored)
+	 * @return	array{type:string,value:string,label:string}	type 'ref', 'gtin', 'label', or '' when the line has none. value is what is stored, label what is shown.
 	 */
 	public function rememberKey($key)
 	{
 		$line = $this->lines[$key] ?? array();
 		$ref = trim((string) ($line['prodsellerid'] ?? ''));
 		if ($ref !== '') {
-			return array('type' => 'ref', 'value' => $ref);
+			return array('type' => 'ref', 'value' => $ref, 'label' => $ref);
 		}
-		$label = trim((string) ($line['prodname'] ?? ''));
-		// The lookup compares the label to the vendor reference it is stored as, whole: one the column
-		// cannot hold whole would never be found again.
-		if ($label !== '' && dol_strlen($label) <= 128) {
-			return array('type' => 'label', 'value' => $label);
-		}
+		$matchkey = EInvoicingMatch::lineKey($line);
 
-		return array('type' => '', 'value' => '');
+		return array('type' => $matchkey['type'], 'value' => $matchkey['key'], 'label' => $matchkey['label']);
 	}
 
 	/**
-	 * Product the vendor already gives the reference (or label) of a line, as a buying price.
+	 * Product remembered for the vendor on what a line is remembered on.
 	 *
-	 * @param	string	$value	Vendor reference
+	 * @param	array{type:string,value:string,label:string}	$remember	As rememberKey() gives it
 	 * @return	int				Product, 0 when none
 	 */
-	public function rememberedProduct($value)
+	public function rememberedProduct($remember)
 	{
-		if ($this->vendorId() <= 0 || $value === '') {
+		if ($this->vendorId() <= 0 || $remember['type'] === '' || $remember['value'] === '') {
 			return 0;
 		}
+		if ($remember['type'] != 'ref') {
+			return EInvoicingMatch::find($this->db, EInvoicingMatch::OBJECT_PRODUCT, $this->vendorId(), $remember['type'], $remember['value']);
+		}
 		$sql = "SELECT fk_product FROM ".MAIN_DB_PREFIX."product_fournisseur_price";
-		$sql .= " WHERE fk_soc = ".$this->vendorId()." AND ref_fourn = '".$this->db->escape($value)."'";
+		$sql .= " WHERE fk_soc = ".$this->vendorId()." AND ref_fourn = '".$this->db->escape($remember['value'])."'";
 		$sql .= " AND entity IN (".getEntity('productsupplierprice').")";
 		$sql .= $this->db->plimit(1);
 		$resql = $this->db->query($sql);
@@ -305,11 +305,15 @@ class ReceivedInvoiceFlow
 		if ($match['res'] <= 0 || $this->vendorId() <= 0 || $remember['type'] === '') {
 			return array('res' => 0, 'message' => $langs->transnoentitiesnoconv("EInvoiceNothingToRemember"));
 		}
-		$already = $this->rememberedProduct($remember['value']);
+		$already = $this->rememberedProduct($remember);
 		if ($already > 0 && $already != $match['res']) {
-			return array('res' => -1, 'message' => $langs->transnoentitiesnoconv("EInvoiceVendorRefUsedByAnotherProduct", $remember['value']));
+			return array('res' => -1, 'message' => $langs->transnoentitiesnoconv("EInvoiceVendorRefUsedByAnotherProduct", $remember['label']));
 		}
-		if ($already <= 0) {
+		if ($already <= 0 && $remember['type'] != 'ref') {
+			if (EInvoicingMatch::remember($this->db, EInvoicingMatch::OBJECT_PRODUCT, $this->vendorId(), $remember['type'], $remember['value'], (int) $match['res'], $remember['label'], $user) < 0) {
+				return array('res' => -1, 'message' => $this->db->lasterror());
+			}
+		} elseif ($already <= 0 && $this->vendor instanceof Societe) {
 			$line = $this->lines[$key];
 			$unitprice = method_exists($this->protocol, 'resolveLineUnitPrice') ? (float) $this->protocol->resolveLineUnitPrice($line) : (float) ($line['netpriceamount'] ?? 0);
 			$productfourn = new ProductFournisseur($this->db);
@@ -320,7 +324,7 @@ class ReceivedInvoiceFlow
 		}
 		$this->setLineProduct($key, 0);
 
-		return array('res' => 1, 'created' => ($already <= 0), 'message' => $langs->transnoentitiesnoconv($remember['type'] == 'ref' ? "EInvoiceRememberedOnRef" : "EInvoiceRememberedOnLabel", $remember['value']));
+		return array('res' => 1, 'created' => ($already <= 0), 'message' => $langs->transnoentitiesnoconv(self::rememberLangKey($remember['type'], 'EInvoiceRememberedOn'), $remember['label']));
 	}
 
 	/**
@@ -341,6 +345,17 @@ class ReceivedInvoiceFlow
 		$remember = $this->rememberKey($key);
 		if ($match['res'] <= 0 || $this->vendorId() <= 0 || $remember['type'] === '') {
 			return array('res' => 0, 'message' => $langs->transnoentitiesnoconv("EInvoiceNothingToForget"));
+		}
+		if ($remember['type'] != 'ref') {
+			if ($this->rememberedProduct($remember) != (int) $match['res']) {
+				return array('res' => 0, 'message' => $langs->transnoentitiesnoconv("EInvoiceNothingToForget"));
+			}
+			if (EInvoicingMatch::forget($this->db, EInvoicingMatch::OBJECT_PRODUCT, $this->vendorId(), $remember['type'], $remember['value']) < 0) {
+				return array('res' => -1, 'message' => $this->db->lasterror());
+			}
+			$this->setLineProduct($key, (int) $match['res']);
+
+			return array('res' => 1, 'message' => $langs->transnoentitiesnoconv("EInvoiceForgotten", $remember['label']));
 		}
 		$sql = "SELECT rowid FROM ".MAIN_DB_PREFIX."product_fournisseur_price";
 		$sql .= " WHERE fk_soc = ".$this->vendorId()." AND fk_product = ".((int) $match['res']);
@@ -363,7 +378,7 @@ class ReceivedInvoiceFlow
 		// Nothing changes for this invoice: the line keeps its product
 		$this->setLineProduct($key, (int) $match['res']);
 
-		return array('res' => 1, 'message' => $langs->transnoentitiesnoconv("EInvoiceForgotten", $remember['value']));
+		return array('res' => 1, 'message' => $langs->transnoentitiesnoconv("EInvoiceForgotten", $remember['label']));
 	}
 
 	/**
@@ -443,9 +458,15 @@ class ReceivedInvoiceFlow
 			if ($res < 0) {
 				return array('res' => -1, 'message' => (string) $thirdparty->error);
 			}
+			$addresskey = EInvoicingMatch::addressKey((string) ($this->header['sellerCommunicationUri'] ?? ''), (string) ($this->header['sellerCommunicationUriScheme'] ?? ''));
 			if ($res > 0) {
 				unset($this->choices['socid']);
 				$message = $langs->transnoentitiesnoconv("EInvoiceVendorAttached", $thirdparty->name);
+			} elseif (ReceivedInvoiceVendor::documentSiren($this->header) === '' && ReceivedInvoiceVendor::documentVat($this->header) === '' && $addresskey !== ''
+				&& EInvoicingMatch::remember($this->db, EInvoicingMatch::OBJECT_THIRDPARTY, 0, EInvoicingMatch::TYPE_ADDRESS, $addresskey, (int) $thirdparty->id, (string) $this->header['sellerCommunicationUri'], $user) >= 0) {
+				// No SIREN nor VAT number to give it: the vendor is found by its electronic address
+				unset($this->choices['socid']);
+				$message = $langs->transnoentitiesnoconv("EInvoiceVendorRememberedOnAddress", $thirdparty->name, (string) $this->header['sellerCommunicationUri']);
 			} else {
 				$this->choices['socid'] = (int) $thirdparty->id;
 				$message = $langs->transnoentitiesnoconv("EInvoiceVendorChosenForThisInvoice", $thirdparty->name);
@@ -461,9 +482,11 @@ class ReceivedInvoiceFlow
 	/**
 	 * What would make the import stop, said before it is tried.
 	 *
+	 * @param	bool		$withMissingLines	false: without the count of lines without product, a screen that
+	 *											shows it already (badge of the lines) says the rest only
 	 * @return	string[]	Reasons, empty when the import can go
 	 */
-	public function importBlockers() // @phan-suppress-current-line PhanPluginMoreSpecificActualReturnType
+	public function importBlockers($withMissingLines = true) // @phan-suppress-current-line PhanPluginMoreSpecificActualReturnType
 	{
 		global $langs;
 
@@ -485,7 +508,7 @@ class ReceivedInvoiceFlow
 					$missing++;
 				}
 			}
-			if ($missing > 0) {
+			if ($missing > 0 && $withMissingLines) {
 				$reasons[] = $langs->transnoentitiesnoconv("EInvoiceBlockedLinesWithoutProduct", (string) $missing);
 			}
 			$reasons = array_merge($reasons, array_unique($errors));
@@ -521,6 +544,21 @@ class ReceivedInvoiceFlow
 	}
 
 	/**
+	 * Translation key of a message about what a line is remembered on.
+	 *
+	 * @param	string	$type		'ref', 'gtin' or 'label'
+	 * @param	string	$prefix		Start of the key
+	 * @param	string	$suffix		End of the key
+	 * @return	string
+	 */
+	private static function rememberLangKey($type, $prefix, $suffix = '')
+	{
+		$names = array('ref' => 'Ref', 'gtin' => 'Gtin', 'label' => 'Label');
+
+		return $prefix.($names[$type] ?? 'Label').$suffix;
+	}
+
+	/**
 	 * Cell "Dolibarr product" of a line: the product and how it is found, or what the import will do,
 	 * with the actions the user has on it.
 	 *
@@ -550,10 +588,10 @@ class ReceivedInvoiceFlow
 				$how = $langs->trans($routingtype == 'catchall' ? 'LineRoutedToCatchallProduct' : ($routingtype == 'service' ? 'LineRoutedToDefaultService' : 'LineRoutedToDefaultProduct'));
 			} else {
 				$remember = $this->rememberKey($key);
-				if ($remember['type'] !== '' && $this->rememberedProduct($remember['value']) == (int) $match['res']) {
-					$how = $langs->trans($remember['type'] == 'ref' ? "EInvoiceProductFoundByVendorRef" : "EInvoiceProductFoundByLabel");
+				if ($remember['type'] !== '' && $this->rememberedProduct($remember) == (int) $match['res']) {
+					$how = $langs->trans(self::rememberLangKey($remember['type'], 'EInvoiceProductFoundBy'));
 				} else {
-					$how = $langs->trans("EInvoiceProductFoundAuto").' <span class="classfortooltip" title="'.dol_escape_htmltag((string) $match['message']).'">'.img_picto('', 'info').'</span>';
+					$how = $langs->trans("EInvoiceProductFoundAuto").' <span class="classfortooltip" title="'.self::tooltip((string) $match['message']).'">'.img_picto('', 'info').'</span>';
 				}
 			}
 		} elseif ($match['res'] < 0) {
@@ -565,16 +603,16 @@ class ReceivedInvoiceFlow
 		} elseif (getDolGlobalInt('EINVOICING_IMPORT_AS_FREE_LINES')) {
 			$out .= img_picto('', 'info', 'class="pictofixedwidth"').$langs->trans("EInvoiceLineWillBeFree");
 		} else {
-			$out .= img_warning('', 'class="pictofixedwidth"').'<span class="flowproductmissing">'.$langs->trans("EInvoiceProductNotFound").'</span>';
+			$out .= '<span class="flowproductmissing classfortooltip" title="'.self::tooltip($langs->transnoentitiesnoconv("EInvoiceProductNotFoundHelp")).'">'.img_warning('', 'class="pictofixedwidth"').$langs->trans("EInvoiceProductNotFound").'</span>';
 		}
 
 		if ($canedit) {
-			$out .= ' <button type="button" class="flowcellbtn flowproductedit" data-line="'.$key.'" title="'.dol_escape_htmltag($langs->trans("EInvoiceChangeProduct")).'" aria-label="'.dol_escape_htmltag($langs->trans("EInvoiceChangeProduct")).'">'.img_picto('', 'edit', 'class="paddingrightonly"').'</button>';
+			$out .= ' <button type="button" class="flowcellbtn flowproductedit classfortooltip" data-line="'.$key.'" title="'.self::tooltip($langs->transnoentitiesnoconv("EInvoiceChangeProduct")).'" aria-label="'.dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceChangeProduct")).'">'.img_picto('', 'edit', 'class="paddingrightonly"').'</button>';
 			if ($match['res'] == 0 && $cancreate) {
-				$out .= ' <button type="button" class="flowcellbtn flowproductcreate" data-line="'.$key.'" title="'.dol_escape_htmltag($langs->trans("EInvoiceCreateProductFromLine")).'" aria-label="'.dol_escape_htmltag($langs->trans("EInvoiceCreateProductFromLine")).'"><span class="fa fa-plus-circle"></span></button>';
+				$out .= ' <button type="button" class="flowcellbtn flowproductcreate classfortooltip" data-line="'.$key.'" title="'.self::tooltip($langs->transnoentitiesnoconv("EInvoiceCreateProductFromLine")).'" aria-label="'.dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceCreateProductFromLine")).'"><span class="fa fa-plus-circle"></span></button>';
 			}
 			if (($match['matchtype'] ?? '') == 'chosen') {
-				$out .= ' <button type="button" class="flowcellbtn flowproductunset" data-line="'.$key.'" title="'.dol_escape_htmltag($langs->trans("EInvoiceUnsetProduct")).'" aria-label="'.dol_escape_htmltag($langs->trans("EInvoiceUnsetProduct")).'"><span class="fa fa-undo"></span></button>';
+				$out .= ' <button type="button" class="flowcellbtn flowproductunset classfortooltip" data-line="'.$key.'" title="'.self::tooltip($langs->transnoentitiesnoconv("EInvoiceUnsetProduct")).'" aria-label="'.dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceUnsetProduct")).'"><span class="fa fa-undo"></span></button>';
 			}
 		}
 
@@ -582,15 +620,16 @@ class ReceivedInvoiceFlow
 		if ($match['res'] > 0 && $this->vendorId() > 0 && !in_array((string) ($match['matchtype'] ?? ''), array('defaultrouting'), true)) {
 			$remember = $this->rememberKey($key);
 			if ($remember['type'] !== '') {
-				$remembered = ($this->rememberedProduct($remember['value']) == (int) $match['res']);
-				$help = $langs->transnoentitiesnoconv($remember['type'] == 'ref' ? "EInvoiceRememberOnRefHelp" : "EInvoiceRememberOnLabelHelp", $this->vendor->name, $remember['value']);
+				$remembered = ($this->rememberedProduct($remember) == (int) $match['res']);
+				// Plain texts, escaped once for the tooltip and once for the attribute (see tooltip())
+				$help = $langs->transnoentitiesnoconv(self::rememberLangKey($remember['type'], 'EInvoiceRememberOn', 'Help'), $this->vendor->name, $remember['label']);
 				if ($remembered && $canedit && $cancreate) {
-					$forgethelp = $langs->transnoentitiesnoconv("EInvoiceForgetHelp", $this->vendor->name, $remember['value']);
-					$out .= ' <button type="button" class="flowcellbtn flowproductforget flowremembered" data-line="'.$key.'" aria-pressed="true" title="'.dol_escape_htmltag($forgethelp).'" aria-label="'.dol_escape_htmltag($forgethelp).'"><span class="fa fa-thumbtack"></span></button>';
+					$forgethelp = $langs->transnoentitiesnoconv("EInvoiceForgetHelp", $this->vendor->name, $remember['label']);
+					$out .= ' <button type="button" class="flowcellbtn flowproductforget flowremembered classfortooltip" data-line="'.$key.'" aria-pressed="true" title="'.self::tooltip($forgethelp).'" aria-label="'.dol_escape_htmltag($forgethelp).'"><span class="fa fa-thumbtack"></span></button>';
 				} elseif ($remembered) {
-					$out .= ' <span class="flowremembered classfortooltip" title="'.dol_escape_htmltag(dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceRememberedHelp", $this->vendor->name))).'"><span class="fa fa-thumbtack"></span></span>';
+					$out .= ' <span class="flowremembered classfortooltip" title="'.self::tooltip($langs->transnoentitiesnoconv("EInvoiceRememberedHelp", $this->vendor->name)).'"><span class="fa fa-thumbtack"></span></span>';
 				} elseif ($canedit && $cancreate) {
-					$out .= ' <button type="button" class="flowcellbtn flowproductremember" data-line="'.$key.'" title="'.dol_escape_htmltag($help).'" aria-label="'.dol_escape_htmltag($help).'"><span class="fa fa-thumbtack opacitymedium"></span> <span class="small">'.$langs->trans("EInvoiceRemember").'</span></button>';
+					$out .= ' <button type="button" class="flowcellbtn flowproductremember classfortooltip" data-line="'.$key.'" title="'.self::tooltip($help).'" aria-label="'.dol_escape_htmltag($help).'"><span class="fa fa-thumbtack opacitymedium"></span> <span class="small">'.$langs->trans("EInvoiceRemember").'</span></button>';
 				}
 			}
 		}
@@ -600,5 +639,19 @@ class ReceivedInvoiceFlow
 		$out .= '</div>';
 
 		return $out;
+	}
+
+	/**
+	 * Title attribute of a tooltip of Dolibarr (class classfortooltip) showing a plain text.
+	 *
+	 * The tooltip shows its title as HTML: the text is escaped once to be HTML, then once more to
+	 * be the value of the attribute. A label of the invoice is shown as written, never as markup.
+	 *
+	 * @param	string	$text	Plain text, not encoded (transnoentitiesnoconv())
+	 * @return	string			Value of the title attribute
+	 */
+	public static function tooltip($text)
+	{
+		return dol_escape_htmltag(dol_escape_htmltag((string) $text));
 	}
 }

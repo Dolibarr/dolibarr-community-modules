@@ -139,6 +139,20 @@ if ($docname !== '') {
 	if (!preg_match('/^(Metadata|Original|Converted|ReadableView)\.(pdf|xml|json|bin)$/', $docname, $reg) || $storeddir === '' || !is_readable($storeddir.'/'.$docname)) {
 		httponly_accessforbidden($langs->trans("ErrorFileNotFound", ''), 404);
 	}
+	// Preview of an XML or a JSON in the preview window of the core: a page of the module showing it
+	// escaped, never the file itself, which could carry a stylesheet rendering HTML
+	if (GETPOSTINT('preview') && in_array($reg[2], array('xml', 'json'), true)) {
+		$content = (string) file_get_contents($storeddir.'/'.$docname);
+		if ($reg[2] == 'json') {
+			$decoded = json_decode($content, true);
+			// Kept with its line breaks, so the pretty print shows
+			$html = htmlspecialchars($decoded === null ? $content : (string) json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+		} else {
+			$html = einvoicingXmlSourceToHtml($content);
+		}
+		einvoicingPrintSourcePreviewPage($html, $docname);
+		exit;
+	}
 	$types = array('pdf' => 'application/pdf', 'xml' => 'application/xml', 'json' => 'application/json', 'bin' => 'application/octet-stream');
 	$downloadname = dol_sanitizeFileName((string) $object->flow_id).'_'.$docname;
 	header('Content-Type: '.$types[$reg[2]]);
@@ -173,6 +187,16 @@ if ($action == 'import' && $canimport) {
 }
 
 $flow->load($provider);
+
+// The XML the import reads, for the preview window: extracted from a PDF (Factur-X) or read from the
+// access point, it is not always one of the documents stored
+if (GETPOSTINT('showxml')) {
+	if ($flow->xml === '') {
+		httponly_accessforbidden($langs->trans("ErrorFileNotFound", ''), 404);
+	}
+	einvoicingPrintSourcePreviewPage(einvoicingXmlSourceToHtml($flow->xml), $langs->transnoentitiesnoconv("EInvoiceFlowXml"));
+	exit;
+}
 
 // Actions on the lines picked: give them a product, create one for each, or take the choices back
 $selectedkeys = array();
@@ -309,7 +333,7 @@ if (!empty($header)) {
 		$morehtmlref .= '<span class="warning">'.img_warning('', 'class="paddingright"').$langs->transnoentitiesnoconv("EInvoiceVendorNotFoundShort", dol_escape_htmltag((string) ($header['sellername'] ?? ''))).'</span>';
 	}
 	if ($permissiontosetvendor && $isopen) {
-		$morehtmlref .= ' <button type="button" class="flowcellbtn" id="flowvendoredit" title="'.dol_escape_htmltag($langs->trans("EInvoiceChangeVendor")).'" aria-label="'.dol_escape_htmltag($langs->trans("EInvoiceChangeVendor")).'">'.img_picto('', 'edit').'</button>';
+		$morehtmlref .= ' <button type="button" class="flowcellbtn classfortooltip" id="flowvendoredit" title="'.ReceivedInvoiceFlow::tooltip($langs->transnoentitiesnoconv("EInvoiceChangeVendor")).'" aria-label="'.dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceChangeVendor")).'">'.img_picto('', 'edit').'</button>';
 	}
 	$sellerids = array();
 	$docsiren = ReceivedInvoiceVendor::documentSiren($header);
@@ -373,17 +397,42 @@ if (!empty($header)) {
 	print '<tr><td>'.$langs->trans("AmountTTC").'</td><td class="nowraponall flowamount"><b>'.price((float) ($header['grandTotalAmount'] ?? 0), 0, $langs, 1, -1, -1, $currency).'</b></td></tr>';
 }
 $storedfiles = $flow->storedFiles();
-if (!empty($storedfiles)) {
+if (!empty($storedfiles) || $flow->xml !== '') {
 	$doclabels = array('ReadableView' => 'EInvoiceFlowDocReadableView', 'Original' => 'EInvoiceFlowDocOriginal', 'Converted' => 'EInvoiceFlowDocConverted', 'Metadata' => 'EInvoiceFlowDocMetadata');
 	$links = array();
+	$canpreview = ($conf->browser->layout != 'phone' || getDolGlobalString('MAIN_SHOW_PREVIEW_PICTO_EVEN_ON_PHONE')) && !empty($conf->use_javascript_ajax);
 	foreach (array_keys($doclabels) as $doctype) {
 		foreach ($storedfiles as $storedfile) {
-			if (preg_replace('/\..*$/', '', (string) $storedfile['name']) !== $doctype) {
+			$filename = (string) $storedfile['name'];
+			if (preg_replace('/\..*$/', '', $filename) !== $doctype) {
 				continue;
 			}
-			$url = $selfurl.'&getfile='.urlencode((string) $storedfile['name']);
-			$links[] = '<a href="'.dol_escape_htmltag($url).'" target="_blank" rel="noopener noreferrer" class="nowraponall">'.img_mime((string) $storedfile['name'], '', 'pictofixedwidth').$langs->trans($doclabels[$doctype]).'</a>';
+			$url = $selfurl.'&getfile='.urlencode($filename);
+			$label = $langs->trans($doclabels[$doctype]);
+			$extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+			// As the core shows an attached file: its name opens or downloads it, a magnifier previews it
+			$link = '<span class="nowraponall"><a href="'.dol_escape_htmltag($url).'" target="_blank" rel="noopener noreferrer">'.img_mime($filename, '', 'pictofixedwidth'.(in_array($extension, array('pdf', 'xml'), true) ? ' flowmime'.$extension : '')).$label.'</a>';
+			if ($canpreview && in_array($extension, array('pdf', 'xml', 'json'), true)) {
+				$previewurl = ($extension == 'pdf') ? $url : $url.'&preview=1';
+				$link .= ' <a class="pictopreview documentpreview" href="'.dol_escape_htmltag($previewurl).'" mime="'.($extension == 'pdf' ? 'application/pdf' : 'text/html').'" data-title="'.dol_escape_htmltag($label).'" target="_blank" rel="noopener noreferrer">'.img_picto($langs->trans("Preview"), 'search-plus', 'class="pictofixedwidth"').'</a>';
+			}
+			$links[] = $link.'</span>';
 		}
+	}
+	// The XML the import reads, when it is none of the files above (extracted from a Factur-X PDF)
+	$xmlisstored = false;
+	foreach ($storedfiles as $storedfile) {
+		if (preg_match('/\.xml$/i', (string) $storedfile['name']) && trim((string) file_get_contents((string) $storedfile['fullname'])) === trim($flow->xml)) {
+			$xmlisstored = true;
+		}
+	}
+	if ($flow->xml !== '' && !$xmlisstored) {
+		$xmlurl = $selfurl.'&showxml=1';
+		$link = '<span class="nowraponall"><a href="'.dol_escape_htmltag($xmlurl).'" target="_blank" rel="noopener noreferrer">'.img_mime('invoice.xml', '', 'pictofixedwidth flowmimexml').$langs->trans("EInvoiceFlowXml").'</a>';
+		if ($canpreview) {
+			$link .= ' <a class="pictopreview documentpreview" href="'.dol_escape_htmltag($xmlurl).'" mime="text/html" data-title="'.dol_escape_htmltag($langs->trans("EInvoiceFlowXml")).'" target="_blank" rel="noopener noreferrer">'.img_picto($langs->trans("Preview"), 'search-plus', 'class="pictofixedwidth"').'</a>';
+		}
+		$links[] = $link.'</span>';
 	}
 	print '<tr><td class="titlefield">'.$langs->trans("EInvoiceFlowReceivedDocuments").'</td><td>'.implode(' &nbsp; ', $links).'</td></tr>';
 }
@@ -426,7 +475,9 @@ if ($isopen) {
 		print '<button type="submit" id="flowimport" class="butAction'.($blocked ? ' butActionRefused' : '').'"'.($blocked ? ' disabled' : '');
 		print ' title="'.dol_escape_htmltag($blocked ? $langs->transnoentitiesnoconv("EInvoiceImportBlocked").' '.implode(' ', $blockers) : '').'">'.$langs->trans("EInvoiceImportFlow").'</button>';
 		print '</form>';
-		print '<div id="flowblockers" class="opacitymedium small'.($blocked ? '' : ' hidden').'">'.dol_escape_htmltag(implode(' ', $blockers)).'</div>';
+		// Under the button, what the screen does not say already: the lines without product have their badge
+		$shownblockers = $flow->loadError === '' ? $flow->importBlockers(false) : array();
+		print '<div id="flowblockers" class="opacitymedium small'.(empty($shownblockers) ? ' hidden' : '').'">'.dol_escape_htmltag(implode(' ', $shownblockers)).'</div>';
 	} else {
 		print '<span class="butActionRefused classfortooltip" title="'.dol_escape_htmltag($langs->trans("NotEnoughPermissions")).'">'.$langs->trans("EInvoiceImportFlow").'</span>';
 	}
@@ -442,27 +493,31 @@ if (!empty($flow->lines)) {
 		}
 	}
 	$titleextra = ($flow->vendorId() > 0) ? ' <span id="flowmissing" class="badge badge-warning'.($nbmissing > 0 ? '' : ' hidden').'">'.$langs->trans("EInvoiceNbLinesWithoutProduct", $nbmissing).'</span>' : '';
-	print load_fiche_titre($langs->trans("EInvoiceFlowLines", count($flow->lines)).$titleextra, '', '');
+	// Actions on the lines picked, in the title as on the lists of the core: their place is kept while
+	// no line is picked, so picking one moves nothing on the screen
+	$massbar = '';
+	if ($caneditlines) {
+		$massbar .= '<div class="flowmassbar flowmassidle" id="flowmassbar">';
+		$massbar .= '<span id="flowlinesnb" class="opacitymedium">'.$langs->trans("EInvoiceNbLinesSelected", '<b>0</b>').'</span>';
+		$massbar .= '<select id="flowmassaction" class="flat minwidth200 valignmiddle alignstart" aria-label="'.dol_escape_htmltag($langs->trans("Action")).'">';
+		$massbar .= '<option value="">-- '.$langs->trans("SelectAction").' --</option>';
+		$massbar .= '<option value="massassign">'.$langs->trans("EInvoiceMassAssign").'</option>';
+		if ($permissiontocreateproduct) {
+			$massbar .= '<option value="masscreate">'.$langs->trans("EInvoiceMassCreate").'</option>';
+		}
+		$massbar .= '<option value="massunset">'.$langs->trans("EInvoiceMassUnset").'</option>';
+		$massbar .= '</select>';
+		$massbar .= '<input type="button" class="button smallpaddingimp" id="flowmassconfirm" value="'.dol_escape_htmltag($langs->trans("Confirm")).'" disabled>';
+		if (!empty($conf->use_javascript_ajax)) {
+			$massbar .= ajax_combobox('flowmassaction');
+		}
+		$massbar .= '</div>';
+	}
+	print load_fiche_titre($langs->trans("EInvoiceFlowLines", count($flow->lines)).$titleextra, '', '', 0, '', '', $massbar);
 
 	print '<form method="POST" action="'.$selfurl.'" id="flowlinesform">';
 	print '<input type="hidden" name="token" value="'.newToken().'">';
 	print '<input type="hidden" name="action" value="" id="flowlinesaction">';
-
-	// Actions on the lines picked, shown once a line is picked, as on the lists of the core
-	if ($caneditlines) {
-		print '<div class="flowmassbar hidden" id="flowmassbar">';
-		print '<span id="flowlinesnb" class="paddingright">'.$langs->trans("EInvoiceNbLinesSelected", '<b>0</b>').'</span>';
-		print '<select id="flowmassaction" class="flat minwidth200" aria-label="'.dol_escape_htmltag($langs->trans("Action")).'">';
-		print '<option value="">'.$langs->trans("SelectAction").'</option>';
-		print '<option value="massassign">'.$langs->trans("EInvoiceMassAssign").'</option>';
-		if ($permissiontocreateproduct) {
-			print '<option value="masscreate">'.$langs->trans("EInvoiceMassCreate").'</option>';
-		}
-		print '<option value="massunset">'.$langs->trans("EInvoiceMassUnset").'</option>';
-		print '</select>';
-		print ' <button type="button" class="button small" id="flowmassconfirm" disabled>'.$langs->trans("Confirm").'</button>';
-		print '</div>';
-	}
 
 	print '<div class="div-table-responsive">';
 	print '<table class="noborder centpercent" id="flowlines">';
@@ -470,7 +525,7 @@ if (!empty($flow->lines)) {
 	if ($caneditlines) {
 		print '<th class="width25 center"><input type="checkbox" id="flowlinesall" aria-label="'.dol_escape_htmltag($langs->trans("SelectAll")).'"></th>';
 	}
-	print '<th>'.$langs->trans("Line").'</th>';
+	print '<th class="width25 opacitymedium" title="'.dol_escape_htmltag($langs->trans("Line")).'">#</th>';
 	print '<th>'.$langs->trans("VendorProductRef").'</th>';
 	print '<th>'.$langs->trans("Label").'</th>';
 	print '<th class="right">'.$langs->trans("Qty").'</th>';
@@ -488,7 +543,7 @@ if (!empty($flow->lines)) {
 		if ($caneditlines) {
 			print '<td class="center"><input type="checkbox" class="flowlinecheck" name="lines[]" value="'.$key.'" aria-label="'.dol_escape_htmltag($label).'"></td>';
 		}
-		print '<td>'.dol_escape_htmltag((string) ($line['lineid'] ?? '')).'</td>';
+		print '<td class="opacitymedium small">'.dol_escape_htmltag((string) ($line['lineid'] ?? '')).'</td>';
 		print '<td>'.dol_escape_htmltag($reffourn).'</td>';
 		print '<td class="tdoverflowmax300" title="'.dol_escape_htmltag($label).'">'.dol_escape_htmltag($label).'</td>';
 		print '<td class="right nowraponall">'.dol_escape_htmltag((string) ($line['billedquantity'] ?? '')).' '.dol_escape_htmltag((string) ($line['billedquantityunitcode'] ?? '')).'</td>';
@@ -563,7 +618,12 @@ if (!empty($header) && $permissiontosetvendor && $isopen) {
 	if ($flow->vendorFoundId > 0) {
 		print '<p class="opacitymedium">'.$langs->trans("EInvoiceChangeVendorForThisInvoice").'</p>';
 	} elseif (ReceivedInvoiceVendor::documentSiren($header) === '' && ReceivedInvoiceVendor::documentVat($header) === '') {
-		print '<p class="opacitymedium">'.$langs->trans("EInvoiceVendorWithoutIdentifier").'</p>';
+		$sellerAddress = trim((string) ($header['sellerCommunicationUri'] ?? ''));
+		if ($sellerAddress !== '') {
+			print '<p class="opacitymedium">'.$langs->transnoentitiesnoconv("EInvoiceVendorWithoutIdentifierAddress", dol_escape_htmltag($sellerAddress)).'</p>';
+		} else {
+			print '<p class="opacitymedium">'.$langs->trans("EInvoiceVendorWithoutIdentifier").'</p>';
+		}
 	} else {
 		print '<p class="opacitymedium">'.$langs->trans("EInvoiceVendorWillBeCompleted").'</p>';
 	}
@@ -625,14 +685,6 @@ if (!empty($header) && $permissiontosetvendor && $isopen) {
 	print '</span>';
 	print '</div>';
 	print '</dialog>';
-}
-
-// The XML the import reads, escaped token by token by einvoicingXmlSourceToHtml()
-if ($flow->xml !== '') {
-	print '<br><details><summary class="cursorpointer">'.$langs->trans("EInvoiceFlowShowXml").'</summary>';
-	print '<pre class="xmlsource">'.einvoicingXmlSourceToHtml($flow->xml).'</pre>';
-	print einvoicingXmlSourceCss(1, function_exists('getNonce') ? getNonce() : '');
-	print '</details>';
 }
 
 // End of page

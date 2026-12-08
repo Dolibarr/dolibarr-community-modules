@@ -89,9 +89,30 @@ document.addEventListener('DOMContentLoaded', function () {
 		toast(pending, false);
 	}
 
+	/* ---------- Tooltips of the content replaced by a call ---------- */
+
+	function initTooltips(container) {
+		// Dolibarr 24 and later initialise the content they are told about, tooltips included
+		if (window.Dolibarr && typeof window.Dolibarr.initNewContent === 'function') {
+			window.Dolibarr.initNewContent(container);
+			return;
+		}
+		// Before, as the footer of the core does on the load of the page
+		if (window.jQuery && jQuery.fn.tooltip) {
+			jQuery(container).find('.classfortooltip').tooltip({
+				show: {collision: 'flipfit', effect: 'toggle', delay: 50, duration: 20},
+				hide: {delay: 250, duration: 20},
+				tooltipClass: 'mytooltip',
+				content: function () {
+					return jQuery(this).prop('title');
+				}
+			});
+		}
+	}
+
 	/* ---------- What the import would stop on ---------- */
 
-	function showBlockers(blockers) {
+	function showBlockers(blockers, shown) {
 		var button = document.getElementById('flowimport');
 		var info = document.getElementById('flowblockers');
 		if (!button || !Array.isArray(blockers)) {
@@ -102,8 +123,9 @@ document.addEventListener('DOMContentLoaded', function () {
 		button.classList.toggle('butActionRefused', blocked);
 		button.title = blocked ? cfg.msgBlocked + ' ' + blockers.join(' ') : '';
 		if (info) {
-			info.textContent = blockers.join(' ');
-			info.classList.toggle('hidden', !blocked);
+			shown = Array.isArray(shown) ? shown : blockers;
+			info.textContent = shown.join(' ');
+			info.classList.toggle('hidden', shown.length === 0);
 		}
 	}
 
@@ -256,7 +278,8 @@ document.addEventListener('DOMContentLoaded', function () {
 				return;
 			}
 			cell.innerHTML = answer.cell;
-			showBlockers(answer.blockers);
+			initTooltips(cell);
+			showBlockers(answer.blockers, answer.blockersshown);
 			var missing = document.getElementById('flowmissing');
 			if (missing && typeof answer.missing === 'number') {
 				missing.textContent = answer.missinglabel;
@@ -364,7 +387,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		});
 		var nb = picked().length;
 		if (bar) {
-			bar.classList.toggle('hidden', nb === 0);
+			bar.classList.toggle('flowmassidle', nb === 0);
 			bar.querySelector('#flowlinesnb b').textContent = nb;
 		}
 		if (all) {
@@ -398,10 +421,21 @@ document.addEventListener('DOMContentLoaded', function () {
 			last = index;
 			refresh();
 		});
+		// Shift+click selects a range of lines, Ctrl+click adds one: not text, nor cells (Firefox)
+		box.closest('tr').addEventListener('mousedown', function (e) {
+			if ((e.shiftKey || e.ctrlKey || e.metaKey) && !e.target.closest('a, input[type=text], select, textarea, .flowpicker')) {
+				e.preventDefault();
+			}
+		});
 		box.closest('tr').addEventListener('click', function (e) {
+			if ((e.shiftKey || e.ctrlKey || e.metaKey) && window.getSelection) {
+				window.getSelection().removeAllRanges();	// Left by a browser that selects all the same
+			}
 			if (e.target.closest('a, input, button, select, label, .flowpicker')) {
 				return;
 			}
+			// A plain click on a line leaves the selection alone: only its checkbox, Ctrl+click and
+			// Shift+click change it
 			if (e.shiftKey && last !== null) {
 				var from = Math.min(last, index);
 				var to = Math.max(last, index);
@@ -411,9 +445,7 @@ document.addEventListener('DOMContentLoaded', function () {
 			} else if (e.ctrlKey || e.metaKey) {
 				box.checked = !box.checked;
 			} else {
-				boxes.forEach(function (other) {
-					other.checked = (other === box);
-				});
+				return;
 			}
 			last = index;
 			refresh();
@@ -421,9 +453,14 @@ document.addEventListener('DOMContentLoaded', function () {
 	});
 
 	if (massAction) {
-		massAction.addEventListener('change', function () {
+		var onMassActionChange = function () {
 			massConfirm.disabled = !massAction.value;
-		});
+		};
+		massAction.addEventListener('change', onMassActionChange);
+		// The core turns the select into a select2 combo, which only fires a jQuery change event
+		if (window.jQuery) {
+			window.jQuery(massAction).on('change', onMassActionChange);
+		}
 		massConfirm.addEventListener('click', function () {
 			if (massAction.value === 'massassign') {
 				openAssign();

@@ -28,15 +28,22 @@
 }
 
 /* Bar of the actions on the lines picked */
+/* The title cell shrinks to its text so the mass actions follow it closely */
+td.col-title:has(+ td .flowmassbar) {
+	width: 1%;
+	white-space: nowrap;
+}
+/* Mass actions in the center slot of the title, but packed on the left, right after the title */
 .flowmassbar {
 	display: flex;
+	justify-content: flex-start;
 	align-items: center;
 	gap: 8px;
-	padding: 6px 8px;
-	margin-bottom: 6px;
-	border: 1px solid var(--colortopbordertitle1, #ccc);
-	border-radius: 3px;
-	background: var(--colorbacktitle1, #f4f4f4);
+	padding-left: 20px;
+}
+/* No line picked: the actions keep their place, unseen and out of reach of the keyboard */
+.flowmassbar.flowmassidle {
+	visibility: hidden;
 }
 #flowlines tr.flowlinepicked td {
 	background: var(--colorbacklinepairhover, #eef);
@@ -156,4 +163,23 @@
 	.flowtoast {
 		transition: opacity 0.2s;
 	}
+}
+
+/* The actions of the screen close to the lines they are about */
+#flowactions {
+	margin-bottom: 0;
+	padding-bottom: 0;
+}
+/* Remember: a target as big as the other buttons of the cell, its text staying small */
+.flowcellbtn.flowproductremember {
+	padding: 6px 10px;
+	white-space: nowrap;
+}
+
+/* File type colors of the received documents: PDF in red, XML in green */
+.fa.flowmimepdf {
+	color: #c62828;
+}
+.fa.flowmimexml {
+	color: #2e7d32;
 }

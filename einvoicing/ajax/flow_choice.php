@@ -239,6 +239,7 @@ if ($action == 'setproduct' || $action == 'unsetproduct') {
 
 $answer['cell'] = $flow->renderProductCell($key, $canedit, $cancreate);
 $answer['blockers'] = $flow->importBlockers();
+$answer['blockersshown'] = $flow->importBlockers(false);	// Under the button: the badge of the lines says the rest
 $answer['missing'] = 0;
 foreach (array_keys($flow->lines) as $linekey) {
 	if ($flow->lineMatch($linekey)['res'] <= 0) {

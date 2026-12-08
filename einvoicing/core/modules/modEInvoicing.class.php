@@ -423,6 +423,21 @@ class modEInvoicing extends DolibarrModules
 			'object' => '',
 		);
 		/* END MODULEBUILDER LEFTMENU PDPPRODUCTMAPPING */
+		$this->menu[$r++] = array(
+			'fk_menu' => 'fk_mainmenu=billing,fk_leftmenu=einvoicing_documents',
+			'type' => 'left',
+			'titre' => 'EInvoiceProductMatching',
+			'mainmenu' => 'billing',
+			'leftmenu' => 'einvoicing_product_matching',
+			'url' => '/einvoicing/product_matching.php?mainmenu=billing&leftmenu=einvoicing',
+			'langs' => 'einvoicing@einvoicing',
+			'position' => 1003,
+			'enabled' => 'isModEnabled("einvoicing") && preg_match(\'/^(einvoicing|all)/\', $leftmenu) && !getDolGlobalString("EINVOICING_ONLY_GENERATE") && !getDolGlobalString("EINVOICING_DISABLE_SYNC_AP_TO_DOLI")',
+			'perms' => '$user->hasRight("einvoicing", "read")',
+			'target' => '',
+			'user' => 2,
+			'object' => '',
+		);
 		/* BEGIN MODULEBUILDER LEFTMENU PDPMAPPEDVENDORREFS */
 		$this->menu[$r++] = array(
 			'fk_menu' => 'fk_mainmenu=billing,fk_leftmenu=einvoicing_documents',

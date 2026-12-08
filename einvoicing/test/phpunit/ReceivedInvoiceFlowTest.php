@@ -38,6 +38,8 @@ require_once DOL_DOCUMENT_ROOT . '/societe/class/societe.class.php';
 require_once DOL_DOCUMENT_ROOT . '/product/class/product.class.php';
 dol_include_once('einvoicing/class/providers/SuperPDPProvider.class.php');
 dol_include_once('einvoicing/class/utils/ReceivedInvoiceFlow.class.php');
+dol_include_once('einvoicing/class/utils/ReceivedInvoiceArticles.class.php');
+dol_include_once('einvoicing/class/utils/EInvoicingMatch.class.php');
 require_once __DIR__ . '/CommonClassTestCompat.inc.php';
 
 if (empty($user->id)) {
@@ -130,9 +132,12 @@ class ReceivedInvoiceFlowTest extends CommonClassTest
 	 */
 	protected function tearDown(): void
 	{
-		global $conf, $user;
+		global $conf, $user, $db;
 
 		Document::deleteStoredFlowFiles('TESTFLOW', $this->document->flow_id);
+		foreach ($this->thirdparties as $thirdparty) {
+			$db->query("DELETE FROM " . MAIN_DB_PREFIX . "einvoicing_match WHERE fk_soc = " . ((int) $thirdparty->id) . " OR (object_type = 'thirdparty' AND fk_object = " . ((int) $thirdparty->id) . ")");
+		}
 		$this->document->delete($user, 1);
 		foreach ($this->products as $product) {
 			$product->delete($user);
@@ -244,16 +249,17 @@ class ReceivedInvoiceFlowTest extends CommonClassTest
 		$this->assertTrue($flow->setLineProduct($keys[0], (int) $product->id));
 		$this->assertSame('chosen', $flow->lineMatch($keys[0])['matchtype'] ?? '');
 
+		// The line of the sample has no vendor reference nor GTIN: its product is remembered on its label
 		$remember = $flow->rememberKey($keys[0]);
-		$this->assertNotSame('', $remember['type']);
+		$this->assertSame('label', $remember['type']);
 		$this->assertSame(1, $flow->rememberLine($keys[0], $user)['res']);
 		$match = $flow->lineMatch($keys[0]);
 		$this->assertSame((int) $product->id, (int) $match['res']);
-		$this->assertNotSame('chosen', $match['matchtype'] ?? '', 'found by what was remembered, no more by the choice');
+		$this->assertSame('remembered', $match['matchtype'] ?? '', 'found by what was remembered, no more by the choice');
 
-		// Forgotten, the buying price is removed and the line keeps its product for this invoice only
+		// Forgotten, the line keeps its product for this invoice only
 		$this->assertSame(1, $flow->forgetLine($keys[0], $user)['res']);
-		$this->assertSame(0, $flow->rememberedProduct($remember['value']));
+		$this->assertSame(0, $flow->rememberedProduct($remember));
 		$match = $flow->lineMatch($keys[0]);
 		$this->assertSame((int) $product->id, (int) $match['res']);
 		$this->assertSame('chosen', $match['matchtype'] ?? '');
@@ -283,5 +289,92 @@ class ReceivedInvoiceFlowTest extends CommonClassTest
 		$reread = new Societe($other->db);
 		$reread->fetch($other->id);
 		$this->assertSame('', (string) $reread->idprof1);
+	}
+
+	/**
+	 * A label is compared without case, accents, spaces or punctuation, and with the unit of the line.
+	 *
+	 * @return	void
+	 */
+	public function testALabelIsRememberedNormalizedWithItsUnit()
+	{
+		$this->assertSame(EInvoicingMatch::labelKey('Tube inox  316L - Ø 20', 'MTR'), EInvoicingMatch::labelKey('tube INOX, 316l - ø 20', 'mtr'));
+		$this->assertSame('ecrou hexagonal m8|C62', EInvoicingMatch::labelKey('Écrou  hexagonal M8.', 'C62'));
+		$this->assertNotSame(EInvoicingMatch::labelKey('Inox 304', 'KGM'), EInvoicingMatch::labelKey('Inox 304', 'C62'), 'by the kilogram and by the piece');
+		$this->assertSame('', EInvoicingMatch::labelKey(' - ', 'C62'));
+		$this->assertLessThanOrEqual(255, dol_strlen(EInvoicingMatch::labelKey(str_repeat('long label ', 40), 'C62')));
+		$this->assertNotSame(EInvoicingMatch::labelKey(str_repeat('long label ', 40) . 'a', 'C62'), EInvoicingMatch::labelKey(str_repeat('long label ', 40) . 'b', 'C62'), 'a long key keeps its end in its hash');
+
+		$line = array('prodglobalid' => '3700000000001', 'prodglobalidtype' => '0160', 'prodname' => 'Anything');
+		$this->assertSame(array('type' => 'gtin', 'key' => '0160:3700000000001', 'label' => '3700000000001'), EInvoicingMatch::lineKey($line));
+	}
+
+	/**
+	 * A vendor whose invoices carry no SIREN nor VAT number, chosen once, is found again by its
+	 * electronic address.
+	 *
+	 * @return	void
+	 */
+	public function testAVendorWithoutIdentifierIsRememberedOnItsAddress()
+	{
+		global $user;
+
+		$address = 'rif_' . getmypid() . '@example.invalid';
+		$file = Document::flowStorageDir('TESTFLOW', $this->document->flow_id) . '/Converted.xml';
+		$xml = (string) file_get_contents($file);
+		$seller = substr($xml, strpos($xml, '<ram:SellerTradeParty>'), strpos($xml, '</ram:SellerTradeParty>') - strpos($xml, '<ram:SellerTradeParty>'));
+		$newseller = preg_replace(array('#<ram:ID>[^<]*</ram:ID>#', '#<ram:GlobalID[^>]*>[^<]*</ram:GlobalID>#', '#<ram:SpecifiedLegalOrganization>.*?</ram:SpecifiedLegalOrganization>#s', '#<ram:SpecifiedTaxRegistration>.*?</ram:SpecifiedTaxRegistration>#s', '#315143296_1940#'), array('', '', '', '', $address), $seller);
+		file_put_contents($file, str_replace($seller, (string) $newseller, $xml));
+
+		$vendor = $this->thirdparty('No identifier RIF' . getmypid());
+		$flow = $this->flow();
+		$this->assertSame(0, $flow->vendorId());
+		$this->assertSame(1, $flow->setVendor($vendor, $user)['res']);
+
+		$flow = $this->flow();
+		$this->assertSame((int) $vendor->id, $flow->vendorFoundId, 'the next invoices find it on their address');
+		$this->assertFalse($flow->vendorChosen);
+		$reread = new Societe($vendor->db);
+		$reread->fetch($vendor->id);
+		$this->assertSame('', (string) $reread->idprof1, 'nothing to give it');
+	}
+
+	/**
+	 * The lines without product of the invoices waiting are listed once per article of a vendor; the
+	 * product given to one is remembered, and the invoice is then ready to import.
+	 *
+	 * @return	void
+	 */
+	public function testAnArticleMatchedOnceMakesItsInvoicesReady()
+	{
+		global $db, $user;
+
+		$provider = new ReceivedInvoiceFlowTestProvider($db);
+		$provider->providerName = 'TESTFLOW';
+		$articles = new ReceivedInvoiceArticles($db);
+		$articles->load($provider);
+		$this->assertContains((int) $this->document->id, $articles->withoutVendor());
+		$mine = array_filter($articles->articles, function ($article) {
+			return isset($article['flows'][(int) $this->document->id]);
+		});
+		$this->assertCount(0, $mine, 'no article before its vendor is known');
+
+		$vendor = $this->thirdparty('MyBigCompany RIF' . getmypid());
+		$this->flow()->setVendor($vendor, $user);
+		$articles->load($provider);
+		$mine = array_filter($articles->articles, function ($article) {
+			return isset($article['flows'][(int) $this->document->id]);
+		});
+		$this->assertCount(1, $mine);
+		$id = (string) key($mine);
+		$this->assertSame('Description 1', $mine[$id]['label']);
+		$this->assertNotContains((int) $this->document->id, $articles->readyToImport());
+
+		$product = $this->product('RIF-ARTICLE');
+		$this->assertSame(1, $articles->assign($id, (int) $product->id, $user)['res']);
+		$articles->load($provider);
+		$this->assertArrayNotHasKey($id, $articles->articles);
+		$this->assertContains((int) $this->document->id, $articles->readyToImport());
+		$this->assertSame('remembered', $this->flow()->lineMatch(array_keys($this->flow()->lines)[0])['matchtype'] ?? '');
 	}
 }
