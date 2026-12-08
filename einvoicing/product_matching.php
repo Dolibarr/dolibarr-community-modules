@@ -80,6 +80,7 @@ include_once __DIR__.'/class/document.class.php';
 include_once __DIR__.'/class/providers/PDPProviderManager.class.php';
 include_once __DIR__.'/class/utils/ReceivedInvoiceArticles.class.php';
 include_once __DIR__.'/class/utils/EInvoicingMatch.class.php';
+include_once __DIR__.'/class/utils/BuyPriceRules.class.php';
 
 $langs->loadLangs(array("einvoicing@einvoicing", "bills", "products", "companies", "other"));
 
@@ -191,6 +192,14 @@ if ($action == 'importready' && $permissiontoimport && is_object($provider)) {
 }
 
 // Forget a match remembered
+if ($action == 'removevendorrule' && $permissiontoremember) {
+	if (BuyPriceRules::setVendorRule($db, GETPOSTINT('socid'), null, null, $user) > 0) {
+		setEventMessages($langs->trans("EInvoiceVendorRuleRemoved"), null, 'mesgs');
+	}
+	header("Location: ".$selfurl);
+	exit;
+}
+
 if ($action == 'forgetmatch' && $permissiontoremember) {
 	if (EInvoicingMatch::forgetRow($db, GETPOSTINT('matchid')) > 0) {
 		setEventMessages($langs->trans("EInvoiceMatchForgotten"), null, 'mesgs');
@@ -377,11 +386,14 @@ print '</form>';
 print '<br>';
 print load_fiche_titre($langs->trans("EInvoiceMatchesRemembered"), '', '');
 print '<div class="opacitymedium paddingbottom">'.$langs->trans("EInvoiceMatchesRememberedHelp").'</div>';
-$sql = "SELECT m.rowid, m.fk_soc, m.object_type, m.match_type, m.label, m.fk_object, m.date_creation, s.nom as socname, p.ref as productref, p.label as productlabel, t.nom as thirdpartyname";
+$sql = "SELECT m.rowid, m.fk_soc, m.object_type, m.match_type, m.label, m.fk_object, m.date_creation, s.nom as socname, p.ref as productref, p.label as productlabel, t.nom as thirdpartyname,";
+$sql .= " pfp.ref_fourn as buyref, pfp.fk_product as buyproductid, bp.ref as buyproductref, bp.label as buyproductlabel";
 $sql .= " FROM ".MAIN_DB_PREFIX."einvoicing_match as m";
 $sql .= " LEFT JOIN ".MAIN_DB_PREFIX."societe as s ON s.rowid = m.fk_soc";
 $sql .= " LEFT JOIN ".MAIN_DB_PREFIX."product as p ON (m.object_type = '".$db->escape(EInvoicingMatch::OBJECT_PRODUCT)."' AND p.rowid = m.fk_object)";
 $sql .= " LEFT JOIN ".MAIN_DB_PREFIX."societe as t ON (m.object_type = '".$db->escape(EInvoicingMatch::OBJECT_THIRDPARTY)."' AND t.rowid = m.fk_object)";
+$sql .= " LEFT JOIN ".MAIN_DB_PREFIX."product_fournisseur_price as pfp ON (m.object_type = '".$db->escape(EInvoicingMatch::OBJECT_BUYPRICE)."' AND pfp.rowid = m.fk_object)";
+$sql .= " LEFT JOIN ".MAIN_DB_PREFIX."product as bp ON bp.rowid = pfp.fk_product";
 $sql .= " WHERE m.entity = ".((int) $conf->entity);
 $sql .= " ORDER BY m.date_creation DESC, m.rowid DESC";
 $sql .= $db->plimit(500);
@@ -396,14 +408,18 @@ print '<th>'.$langs->trans("DateCreation").'</th>';
 print '<th></th>';
 print '</tr>';
 $nbmatches = 0;
-$matchtypes = array('gtin' => 'EInvoiceRememberTypeGtin', 'label' => 'EInvoiceRememberTypeLabel', 'address' => 'EInvoiceRememberTypeAddress');
+$matchtypes = array('gtin' => 'EInvoiceRememberTypeGtin', 'label' => 'EInvoiceRememberTypeLabel', 'address' => 'EInvoiceRememberTypeAddress', 'vendorref' => 'EInvoiceRememberTypeVendorRef');
 while ($resql && ($obj = $db->fetch_object($resql))) {
 	$nbmatches++;
 	$isproduct = ($obj->object_type == EInvoicingMatch::OBJECT_PRODUCT);
+	$isbuyprice = ($obj->object_type == EInvoicingMatch::OBJECT_BUYPRICE);
 	print '<tr class="oddeven">';
-	print '<td>'.dol_escape_htmltag($isproduct ? (string) $obj->socname : '').'</td>';
+	print '<td>'.dol_escape_htmltag(($isproduct || $isbuyprice) ? (string) $obj->socname : '').'</td>';
 	print '<td><span class="opacitymedium small">'.(isset($matchtypes[(string) $obj->match_type]) ? $langs->trans($matchtypes[(string) $obj->match_type]) : dol_escape_htmltag((string) $obj->match_type)).'</span> '.dol_escape_htmltag((string) $obj->label).'</td>';
-	if ($isproduct) {
+	if ($isbuyprice) {
+		// The buying price the invoiced reference stands for: its reference, and its product
+		$found = ((string) $obj->buyref !== '') ? '<span class="opacitymedium small">'.$langs->trans("EInvoiceRememberTypeBuyRef").'</span> <b>'.dol_escape_htmltag((string) $obj->buyref).'</b> <a href="'.DOL_URL_ROOT.'/product/fournisseurs.php?id='.((int) $obj->buyproductid).'">'.img_picto('', 'product', 'class="pictofixedwidth"').dol_escape_htmltag($obj->buyproductref.' - '.$obj->buyproductlabel).'</a>' : '<span class="opacitymedium">'.$langs->trans("EInvoiceMatchObjectDeleted").'</span>';
+	} elseif ($isproduct) {
 		$found = ((string) $obj->productref !== '') ? '<a href="'.DOL_URL_ROOT.'/product/card.php?id='.((int) $obj->fk_object).'">'.img_picto('', 'product', 'class="pictofixedwidth"').dol_escape_htmltag($obj->productref.' - '.$obj->productlabel).'</a>' : '<span class="opacitymedium">'.$langs->trans("EInvoiceMatchObjectDeleted").'</span>';
 	} else {
 		$found = ((string) $obj->thirdpartyname !== '') ? '<a href="'.DOL_URL_ROOT.'/societe/card.php?socid='.((int) $obj->fk_object).'">'.img_picto('', 'company', 'class="pictofixedwidth"').dol_escape_htmltag((string) $obj->thirdpartyname).'</a>' : '<span class="opacitymedium">'.$langs->trans("EInvoiceMatchObjectDeleted").'</span>';
@@ -424,6 +440,59 @@ while ($resql && ($obj = $db->fetch_object($resql))) {
 }
 if ($nbmatches == 0) {
 	print '<tr class="oddeven"><td colspan="5"><span class="opacitymedium">'.$langs->trans("EInvoiceNoMatchRemembered").'</span></td></tr>';
+}
+print '</table>';
+print '</div>';
+
+// The vendors whose buying prices the import treats otherwise than the setup says
+print '<br>';
+print load_fiche_titre($langs->trans("EInvoiceVendorRules"), '', '');
+print '<div class="opacitymedium paddingbottom">'.$langs->trans("EInvoiceVendorRulesHelp", $langs->transnoentities(BuyPriceRules::setupDecision(BuyPriceRules::LEARN) ? "Yes" : "No"), $langs->transnoentities(BuyPriceRules::setupDecision(BuyPriceRules::PRICE) ? "Yes" : "No")).'</div>';
+// One row per decision of a vendor in llx_einvoicing_extrafields, gathered by vendor
+$sql = "SELECT r.element_id as fk_soc, s.nom as socname, MAX(r.tms) as date_modification";
+$sql .= ", MAX(CASE WHEN r.name = '".$db->escape(BuyPriceRules::RULE_NAMES[BuyPriceRules::LEARN])."' THEN r.value END) as learn_refs";
+$sql .= ", MAX(CASE WHEN r.name = '".$db->escape(BuyPriceRules::RULE_NAMES[BuyPriceRules::PRICE])."' THEN r.value END) as update_prices";
+$sql .= " FROM ".MAIN_DB_PREFIX."einvoicing_extrafields as r";
+$sql .= " LEFT JOIN ".MAIN_DB_PREFIX."societe as s ON s.rowid = r.element_id";
+$sql .= " WHERE r.element_type = 'societe'";
+$sql .= " AND r.name IN ('".$db->escape(BuyPriceRules::RULE_NAMES[BuyPriceRules::LEARN])."', '".$db->escape(BuyPriceRules::RULE_NAMES[BuyPriceRules::PRICE])."')";
+$sql .= " AND (s.rowid IS NULL OR s.entity IN (".getEntity('societe')."))";
+$sql .= " GROUP BY r.element_id, s.nom";
+$sql .= " ORDER BY s.nom ASC";
+$sql .= $db->plimit(1000);
+$resql = $db->query($sql);
+print '<div class="div-table-responsive">';
+print '<table class="noborder centpercent">';
+print '<tr class="liste_titre">';
+print '<th>'.$langs->trans("Supplier").'</th>';
+print '<th class="center">'.$langs->trans("EInvoiceVendorRuleLearn").'</th>';
+print '<th class="center">'.$langs->trans("EInvoiceVendorRulePrice").'</th>';
+print '<th>'.$langs->trans("DateModification").'</th>';
+print '<th></th>';
+print '</tr>';
+$nbrules = 0;
+while ($resql && ($obj = $db->fetch_object($resql))) {
+	$nbrules++;
+	print '<tr class="oddeven">';
+	print '<td>'.((string) $obj->socname !== '' ? '<a href="'.DOL_URL_ROOT.'/societe/card.php?socid='.((int) $obj->fk_soc).'">'.img_picto('', 'company', 'class="pictofixedwidth"').dol_escape_htmltag((string) $obj->socname).'</a>' : '<span class="opacitymedium">'.$langs->trans("EInvoiceMatchObjectDeleted").'</span>').'</td>';
+	foreach (array($obj->learn_refs, $obj->update_prices) as $value) {
+		print '<td class="center">'.($value === null ? '<span class="opacitymedium">'.$langs->trans("EInvoiceVendorRuleAsSetupShort").'</span>' : $langs->trans((int) $value > 0 ? "Yes" : "No")).'</td>';
+	}
+	print '<td>'.dol_print_date($db->jdate($obj->date_modification), 'dayhour', 'tzuser').'</td>';
+	print '<td class="right">';
+	if ($permissiontoremember) {
+		print '<form method="POST" action="'.$selfurl.'" class="inline-block">';
+		print '<input type="hidden" name="token" value="'.newToken().'">';
+		print '<input type="hidden" name="action" value="removevendorrule">';
+		print '<input type="hidden" name="socid" value="'.((int) $obj->fk_soc).'">';
+		print '<button type="submit" class="flowcellbtn classfortooltip" title="'.ReceivedInvoiceFlow::tooltip($langs->transnoentitiesnoconv("EInvoiceVendorRuleRemove")).'" aria-label="'.dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceVendorRuleRemove")).'">'.img_picto('', 'delete').'</button>';
+		print '</form>';
+	}
+	print '</td>';
+	print '</tr>';
+}
+if ($nbrules == 0) {
+	print '<tr class="oddeven"><td colspan="5"><span class="opacitymedium">'.$langs->trans("EInvoiceNoVendorRule").'</span></td></tr>';
 }
 print '</table>';
 print '</div>';

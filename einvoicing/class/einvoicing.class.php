@@ -2827,6 +2827,8 @@ class EInvoicing
 				$resprints .= $this->mergeLineChargesSelectHtml($form, '');
 				$resprints .= '</td>';
 				$resprints .= '</tr>';
+
+				$resprints .= $this->buyPriceRuleRowsHtml($object, $mode, $parameters, $expand_display);
 			}
 
 			$resprints .= $this->sellerIdByBuyerRowHtml($object, $mode, $parameters, $expand_display);
@@ -3004,10 +3006,64 @@ class EInvoicing
 			$resprints .= '</tr>';
 		}
 
+		// What the import of its received invoices writes in the buying prices of this vendor
+		if ($object->fournisseur > 0 && !einvoicingReceptionDisabled()) {
+			$resprints .= $this->buyPriceRuleRowsHtml($object, $mode, $parameters, $expand_display);
+		}
+
 		$resprints .= $this->sellerIdByBuyerRowHtml($object, $mode, $parameters, $expand_display);
 		$resprints .= $this->buyerReferenceRowHtml($object, $mode, $parameters, $expand_display);
 
 		return $resprints;
+	}
+
+	/**
+	 * Rows of the thirdparty card with the rule of a vendor for its buying prices (see BuyPriceRules):
+	 * whether the import of its received invoices adds the new references and updates the prices.
+	 * The same rule is set from the screen of a received invoice.
+	 *
+	 * @param	Societe					$object				Thirdparty, a vendor
+	 * @param	string					$mode				'create', 'edit' or view
+	 * @param	array<string,mixed>		$parameters			Hook parameters
+	 * @param	bool					$expand_display		Whether the block is expanded
+	 * @return	string										HTML of the rows
+	 */
+	private function buyPriceRuleRowsHtml($object, $mode, $parameters, $expand_display)
+	{
+		global $langs, $form;
+
+		require_once __DIR__ . '/utils/BuyPriceRules.class.php';
+
+		$rule = ($mode == 'create') ? array(BuyPriceRules::LEARN => null, BuyPriceRules::PRICE => null) : BuyPriceRules::vendorRule($this->db, (int) $object->id);
+		$rows = array(
+			BuyPriceRules::LEARN => 'EInvoiceThirdpartyBuyPriceLearn',
+			BuyPriceRules::PRICE => 'EInvoiceThirdpartyBuyPricePrice',
+		);
+		$out = '';
+		foreach ($rows as $what => $labelkey) {
+			$htmlname = 'einvoicing_' . BuyPriceRules::RULE_NAMES[$what];
+			$setup = BuyPriceRules::setupDecision($what);
+			$out .= '<tr class="treinvoicing_collapseseparator tr' . $htmlname . ' ' . ($expand_display ? '' : 'hidden') . '">';
+			$out .= '<td>' . $form->textwithpicto($langs->trans($labelkey), $langs->trans($labelkey . 'Help')) . '</td>';
+			$out .= '<td'.(empty($parameters['colspanvalue']) ? '' : ' colspan="'.(((int) $parameters['colspanvalue']) - 1).'"').'>';
+			if ($mode == 'create' || $mode == 'edit') {
+				$options = array(
+					'' => $langs->trans("EInvoiceVendorRuleAsSetup", $langs->transnoentitiesnoconv($setup ? "Yes" : "No")),
+					'1' => $langs->trans("Yes"),
+					'0' => $langs->trans("No"),
+				);
+				$current = ($rule[$what] === null ? '' : (string) $rule[$what]);
+				$out .= $form->selectarray($htmlname, $options, $current, 0, 0, 0, '', 0, 0, 0, '', 'minwidth200 maxwidth300 maxwidth200onsmartphone widthcentpercentminusx');
+			} else {
+				$effective = ($rule[$what] === null ? $setup : $rule[$what] > 0);
+				$out .= dol_escape_htmltag($langs->transnoentitiesnoconv($effective ? "Yes" : "No"));
+				$out .= ' <span class="opacitymedium small">(' . $langs->trans($rule[$what] === null ? "EInvoiceVendorRuleAsSetupShort" : "EInvoicingMergeLineChargesOverridden") . ')</span>';
+			}
+			$out .= '</td>';
+			$out .= '</tr>';
+		}
+
+		return $out;
 	}
 
 	/**

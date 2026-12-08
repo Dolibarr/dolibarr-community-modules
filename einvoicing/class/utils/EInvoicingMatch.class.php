@@ -36,10 +36,14 @@ class EInvoicingMatch
 {
 	const OBJECT_PRODUCT = 'product';
 	const OBJECT_THIRDPARTY = 'thirdparty';
+	/** A buying price of the vendor (llx_product_fournisseur_price), see BuyPriceRules */
+	const OBJECT_BUYPRICE = 'buyprice';
 
 	const TYPE_GTIN = 'gtin';
 	const TYPE_LABEL = 'label';
 	const TYPE_ADDRESS = 'address';
+	/** The reference a vendor writes on its invoices, when it is not the one of its buying price */
+	const TYPE_VENDORREF = 'vendorref';
 
 	/**
 	 * Key of a label: lower case, no accent, words separated by one space, then the unit of the line.
@@ -107,7 +111,7 @@ class EInvoicingMatch
 	 * Object remembered on a key.
 	 *
 	 * @param	DoliDB	$db				Database handler
-	 * @param	string	$objectType		self::OBJECT_PRODUCT or self::OBJECT_THIRDPARTY
+	 * @param	string	$objectType		self::OBJECT_PRODUCT, self::OBJECT_THIRDPARTY or self::OBJECT_BUYPRICE
 	 * @param	int		$socid			Vendor, 0 for a thirdparty
 	 * @param	string	$matchType		Type of the key
 	 * @param	string	$key			Key
@@ -120,9 +124,9 @@ class EInvoicingMatch
 		if ((string) $key === '') {
 			return 0;
 		}
-		// Only an object that still exists: a product or a thirdparty deleted since is not found
+		// Only an object that still exists: a product, a thirdparty or a buying price deleted since is not found
 		$sql = "SELECT m.fk_object FROM ".$db->prefix()."einvoicing_match as m";
-		$sql .= " INNER JOIN ".$db->prefix().($objectType == self::OBJECT_PRODUCT ? "product" : "societe")." as o ON o.rowid = m.fk_object";
+		$sql .= " INNER JOIN ".$db->prefix().($objectType == self::OBJECT_PRODUCT ? "product" : ($objectType == self::OBJECT_BUYPRICE ? "product_fournisseur_price" : "societe"))." as o ON o.rowid = m.fk_object";
 		$sql .= " WHERE m.entity = ".((int) $conf->entity);
 		$sql .= " AND m.fk_soc = ".((int) $socid);
 		$sql .= " AND m.object_type = '".$db->escape($objectType)."'";
@@ -138,7 +142,7 @@ class EInvoicingMatch
 	 * Remember an object on a key.
 	 *
 	 * @param	DoliDB	$db				Database handler
-	 * @param	string	$objectType		self::OBJECT_PRODUCT or self::OBJECT_THIRDPARTY
+	 * @param	string	$objectType		self::OBJECT_PRODUCT, self::OBJECT_THIRDPARTY or self::OBJECT_BUYPRICE
 	 * @param	int		$socid			Vendor, 0 for a thirdparty
 	 * @param	string	$matchType		Type of the key
 	 * @param	string	$key			Key
@@ -171,7 +175,7 @@ class EInvoicingMatch
 	 * Forget what is remembered on a key.
 	 *
 	 * @param	DoliDB	$db				Database handler
-	 * @param	string	$objectType		self::OBJECT_PRODUCT or self::OBJECT_THIRDPARTY
+	 * @param	string	$objectType		self::OBJECT_PRODUCT, self::OBJECT_THIRDPARTY or self::OBJECT_BUYPRICE
 	 * @param	int		$socid			Vendor, 0 for a thirdparty
 	 * @param	string	$matchType		Type of the key
 	 * @param	string	$key			Key

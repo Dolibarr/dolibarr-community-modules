@@ -820,12 +820,14 @@ class Document extends CommonObject
 
 	/**
 	 * What a user chose on the screen of a received invoice for this invoice only: the vendor it is
-	 * attached to ('socid') and the product of some of its lines ('lines', product id by line key).
+	 * attached to ('socid'), the product of some of its lines ('lines', product id by line key), and
+	 * whether the import adds the reference of a line as a buying price ('learn') or writes its price on
+	 * the buying price ('price'), 1 or 0 by line key, see BuyPriceRules.
 	 * Kept with the stored documents of the flow, so it goes away with them once the flow is imported.
 	 *
 	 * @param	string	$provider	Access point, as stored in the provider column
 	 * @param	string	$flowId		Flow identifier on the access point
-	 * @return	array{socid?:int,lines?:array<string,int>}
+	 * @return	array{socid?:int,lines?:array<string,int>,learn?:array<string,int>,price?:array<string,int>}
 	 */
 	public static function readFlowChoices($provider, $flowId)
 	{
@@ -843,7 +845,7 @@ class Document extends CommonObject
 	 *
 	 * @param	string								$provider	Access point, as stored in the provider column
 	 * @param	string								$flowId		Flow identifier on the access point
-	 * @param	array{socid?:int,lines?:array<string,int>}	$choices	Choices, replacing the previous ones
+	 * @param	array{socid?:int,lines?:array<string,int>,learn?:array<string,int>,price?:array<string,int>}	$choices	Choices, replacing the previous ones
 	 * @return	bool
 	 */
 	public static function writeFlowChoices($provider, $flowId, array $choices)
@@ -877,7 +879,7 @@ class Document extends CommonObject
 	 *
 	 * @param	DoliDB	$db			Database handler
 	 * @param	string	$flowId		Flow identifier on the access point
-	 * @return	array{socid?:int,lines?:array<string,int>}
+	 * @return	array{socid?:int,lines?:array<string,int>,learn?:array<string,int>,price?:array<string,int>}
 	 */
 	public static function readFlowChoicesOfFlow($db, $flowId)
 	{

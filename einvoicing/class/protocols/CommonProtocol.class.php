@@ -1461,7 +1461,7 @@ trait CommonProtocol
 	 * flow, if the line is already resolved or not, without importing anything.
 	 *
 	 * @param 	array 	$lineData 	Array containing invoice line data extracted from XML
-	 * @return 	array{res:int, message:string, matchtype?:string, routingtype?:string, actioncode?:string, action?:string, actionurl?:string, actiondata?:array<string,mixed>, allactiondata?:array<string,array<string,mixed>>}   'res' = ID of the product found, 0 if no product found, -1 when a mixed invoice needs a default the setup does not choose. 'matchtype' tells how it was resolved ('defaultrouting' when the line fell back on a default of the vendor or on the catch-all product of the setup, 'routingtype' then says which one: 'product', 'service' or 'catchall').
+	 * @return 	array{res:int, message:string, matchtype?:string, routingtype?:string, buyref?:string, actioncode?:string, action?:string, actionurl?:string, actiondata?:array<string,mixed>, allactiondata?:array<string,array<string,mixed>>}   'res' = ID of the product found, 0 if no product found, -1 when a mixed invoice needs a default the setup does not choose. 'matchtype' tells how it was resolved ('defaultrouting' when the line fell back on a default of the vendor or on the catch-all product of the setup, 'routingtype' then says which one: 'product', 'service' or 'catchall'; 'alias' when the invoiced reference is linked to a buying price of another reference, 'buyref' then gives that reference).
 	 */
 	public function findProductFromEinvoiceLine($lineData)
 	{
@@ -1497,9 +1497,20 @@ trait CommonProtocol
 			}
 		}
 
+		// Then the reference the vendor invoices under, linked by a user to the buying price it is ordered
+		// by (see BuyPriceRules): the product of that buying price.
+		$supplierIdForMatch = (int) ($lineData['supplierId'] ?? 0);
+		if ($supplierIdForMatch > 0 && $sellerref !== '') {
+			require_once __DIR__ . '/../utils/BuyPriceRules.class.php';
+			$alias = BuyPriceRules::aliasOf($db, $supplierIdForMatch, $sellerref);
+			if ($alias !== null && $alias['productid'] > 0) {
+				dol_syslog(__METHOD__ . ' Found product by the buying price ' . $alias['ref'] . ' the reference ' . $sellerref . ' is linked to: ' . $alias['productid']);
+				return array('res' => $alias['productid'], 'message' => 'Product found by the buying price the invoiced reference is linked to', 'matchtype' => 'alias', 'buyref' => $alias['ref']);
+			}
+		}
+
 		// Then what a user matched once, on the screen of a received invoice, for a line of this vendor
 		// without vendor reference: its GTIN, else its label and unit (see EInvoicingMatch).
-		$supplierIdForMatch = (int) ($lineData['supplierId'] ?? 0);
 		if ($supplierIdForMatch > 0 && $sellerref === '') {
 			require_once __DIR__ . '/../utils/EInvoicingMatch.class.php';
 			$lineMatchKey = EInvoicingMatch::lineKey($lineData);
@@ -1734,7 +1745,7 @@ trait CommonProtocol
 	 *
 	 * @param array $lineData Array containing invoice line data extracted from XML
 	 * @param string $flowId Flow identifier source of the product. Used for logging purposes.
-	 * @return array{res:int, message:string, matchtype?:string, actioncode?:string|null, action?:string|null, actionurl?:string|null, actiondata?:array<string,mixed>, allactiondata?:array<string,array<string,mixed>>}   Returns array with 'res' (ID of the found or created product, -1 on error) with a 'message', how it was found ('matchtype', 'chosen' for a product a user chose for this line) and an optional 'action'.
+	 * @return array{res:int, message:string, matchtype?:string, buyref?:string, actioncode?:string|null, action?:string|null, actionurl?:string|null, actiondata?:array<string,mixed>, allactiondata?:array<string,array<string,mixed>>}   Returns array with 'res' (ID of the found or created product, -1 on error) with a 'message', how it was found ('matchtype', 'chosen' for a product a user chose for this line) and an optional 'action'.
 	 */
 	private function _findOrCreateProductFromEinvoiceLine($lineData, $flowId = '')
 	{

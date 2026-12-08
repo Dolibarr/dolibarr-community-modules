@@ -112,6 +112,11 @@ if (!$user->admin) {
 	accessforbidden();
 }
 
+// The two options on the buying prices of the vendors exist in database before they are shown, so the
+// form shows what the import does (see BuyPriceRules::setupDecision())
+require_once __DIR__.'/../class/utils/BuyPriceRules.class.php';
+BuyPriceRules::materializeSetup($db);
+
 $ProtocolManager = new ProtocolManager($db);
 $protocolsList = $ProtocolManager->getProtocolsList();
 
@@ -326,6 +331,23 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->helpText = $langs->transnoentities('EINVOICING_SEND_APPROVED_ON_VALIDATION_HELP');
 	$item->defaultFieldValue = '0';
 	$item->cssClass = 'minwidth500';
+
+	// What the import writes in the buying prices of the vendors. A vendor may have its own rule, and each
+	// line can be decided on the screen of a received invoice: these are what holds when nothing else is said.
+	$itemtitle = $formSetup->newItem('EINVOICING_RECEPTION_BUYPRICES');
+	$itemtitle->setAsTitle();
+	$itemtitle->nameText = '<b>'.$langs->trans("EINVOICING_RECEPTION_BUYPRICES").'</b>';
+
+	$item = $formSetup->newItem('EINVOICING_RECEPTION_LEARN_SUPPLIER_REFS')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_LEARN_SUPPLIER_REFS_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+
+	$item = $formSetup->newItem('EINVOICING_RECEPTION_UPDATE_SUPPLIER_PRICES')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_UPDATE_SUPPLIER_PRICES_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+	$item->fieldParams['warningifon'] = 1;
 
 	// Tell the vendor of a supplier invoice that its payment has been sent (status 211), as soon as the
 	// invoice is classified paid in Dolibarr. Optional status of the reform, hence off by default: it is

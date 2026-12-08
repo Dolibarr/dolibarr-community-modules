@@ -16,7 +16,8 @@
 
 /*
  * Screen of a received invoice (document_flow.php): the product of a line changed in its cell, the lines
- * picked and their actions, the vendor chosen in a dialog. Everything the script needs is read from the
+ * picked and their actions, the vendor chosen in a dialog, what the import writes in the buying prices of
+ * the vendor (by line, and the rule of the vendor in a dialog). Everything the script needs is read from the
  * DOM, #flowscreen holding the address of the ajax calls, the token and the texts.
  */
 // Loaded in the head of the page by llxHeader(): it starts once the page is there.
@@ -208,7 +209,12 @@ document.addEventListener('DOMContentLoaded', function () {
 			}
 			timer = setTimeout(function () {
 				var ask = ++asked;
-				post(root.dataset.kind === 'thirdparty' ? 'searchthirdparty' : 'searchproduct', {q: query}).then(function (answer) {
+				var searches = {thirdparty: 'searchthirdparty', buyref: 'searchbuyref'};
+				var data = {q: query};
+				if (root.dataset.line) {
+					data.line = root.dataset.line;	// The buying prices are searched for the reference of a line
+				}
+				post(searches[root.dataset.kind] || 'searchproduct', data).then(function (answer) {
 					if (ask !== asked) {
 						return;	// An older answer arriving after a newer one
 					}
@@ -266,6 +272,10 @@ document.addEventListener('DOMContentLoaded', function () {
 		return table ? table.querySelector('.flowproductcell[data-line="' + key + '"]') : null;
 	}
 
+	function refCellOf(key) {
+		return table ? table.querySelector('.flowrefcell[data-line="' + key + '"]') : null;
+	}
+
 	function saveLine(key, action, data, withUndo) {
 		var cell = cellOf(key);
 		cell.classList.add('flowsaving');
@@ -279,6 +289,11 @@ document.addEventListener('DOMContentLoaded', function () {
 			}
 			cell.innerHTML = answer.cell;
 			initTooltips(cell);
+			var refcell = refCellOf(key);
+			if (refcell && typeof answer.refcell === 'string') {
+				refcell.innerHTML = answer.refcell;
+				initTooltips(refcell);
+			}
 			showBlockers(answer.blockers, answer.blockersshown);
 			var missing = document.getElementById('flowmissing');
 			if (missing && typeof answer.missing === 'number') {
@@ -304,17 +319,26 @@ document.addEventListener('DOMContentLoaded', function () {
 		});
 	}
 
-	function editCell(key) {
-		var cell = cellOf(key);
+	// The cell becomes a search list: of products by default, of the buying prices of the vendor to
+	// link the reference of the line to one of them (kind 'buyref')
+	function editCell(key, kind) {
+		// The reference of the vendor is picked beside the reference invoiced
+		var cell = (kind === 'buyref') ? refCellOf(key) : cellOf(key);
+		// The tooltip of the button replaced would stay on screen
+		Array.prototype.forEach.call(document.querySelectorAll('.ui-tooltip'), function (tip) {
+			tip.remove();
+		});
 		var before = cell.innerHTML;
 		var tpl = document.createElement('div');
 		tpl.className = 'flowpicker';
-		tpl.dataset.kind = 'product';
-		tpl.innerHTML = '<input type="text" class="flat minwidth300 flowpickerinput" autocomplete="off" role="combobox" aria-expanded="false">'
+		tpl.dataset.kind = kind || 'product';
+		tpl.dataset.line = key;
+		tpl.innerHTML = '<input type="text" class="flat ' + (kind === 'buyref' ? 'minwidth150' : 'minwidth300') + ' flowpickerinput" autocomplete="off" role="combobox" aria-expanded="false">'
 			+ '<input type="hidden" value=""><ul class="flowpickerlist" role="listbox" hidden></ul>';
 		var input = tpl.querySelector('.flowpickerinput');
-		input.placeholder = cfg.msgSearch;
-		input.setAttribute('aria-label', cfg.msgSearch);
+		var placeholder = (kind === 'buyref') ? cfg.msgSearchBuyref : cfg.msgSearch;
+		input.placeholder = placeholder;
+		input.setAttribute('aria-label', placeholder);
 		cell.innerHTML = '';
 		cell.appendChild(tpl);
 		var restored = false;
@@ -327,7 +351,11 @@ document.addEventListener('DOMContentLoaded', function () {
 		var pick = picker(tpl, function (item) {
 			restored = true;
 			cell.innerHTML = before;
-			saveLine(key, 'setproduct', {productid: item.id}, true);
+			if (kind === 'buyref') {
+				saveLine(key, 'setalias', {rowid: item.id}, false);
+			} else {
+				saveLine(key, 'setproduct', {productid: item.id}, true);
+			}
 		});
 		input.addEventListener('keydown', function (e) {
 			if (e.key === 'Escape') {
@@ -346,7 +374,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
 	if (table) {
 		table.addEventListener('click', function (e) {
-			var button = e.target.closest('.flowcellbtn');
+			var button = e.target.closest('.flowcellbtn, .btn-low-emphasis');
 			if (!button || !button.dataset.line) {
 				return;
 			}
@@ -362,6 +390,17 @@ document.addEventListener('DOMContentLoaded', function () {
 			} else if (button.classList.contains('flowproductcreate')) {
 				selectOnly(key);
 				openCreate();
+			} else if (button.classList.contains('flowbuylink')) {
+				editCell(key, 'buyref');
+			} else if (button.classList.contains('flowbuyunlink')) {
+				saveLine(key, 'unsetalias', {}, false);
+			}
+		});
+		// What the import writes in the buying prices of the vendor, decided for this invoice
+		table.addEventListener('change', function (e) {
+			var toggle = e.target.closest('.flowbuytoggle');
+			if (toggle) {
+				saveLine(toggle.dataset.line, 'setlinebuy', {what: toggle.dataset.what, value: toggle.checked ? 1 : 0}, false);
 			}
 		});
 	}
@@ -466,8 +505,8 @@ document.addEventListener('DOMContentLoaded', function () {
 				openAssign();
 			} else if (massAction.value === 'masscreate') {
 				openCreate();
-			} else if (massAction.value === 'massunset') {
-				submitLines('massunset');
+			} else if (['massunset', 'massbuyall', 'massbuynone'].indexOf(massAction.value) >= 0) {
+				submitLines(massAction.value);
 			}
 		});
 	}
@@ -564,6 +603,34 @@ document.addEventListener('DOMContentLoaded', function () {
 			var button = this;
 			button.disabled = true;
 			post('setvendor', {socid: socid}).then(function (answer) {
+				button.disabled = false;
+				if (answer.error) {
+					toast(answer.error, true);
+					return;
+				}
+				if (window.sessionStorage) {
+					sessionStorage.setItem('einvoicingFlowToast', answer.message);
+				}
+				window.location.reload();
+			});
+		});
+	}
+
+	/* ---------- What the import writes in the buying prices of the vendor ---------- */
+
+	var rulesDialog = document.getElementById('flowrulesdialog');
+	var rulesEdit = document.getElementById('flowrulesedit');
+	if (rulesDialog && rulesEdit) {
+		rulesEdit.addEventListener('click', function () {
+			rulesDialog.showModal();
+		});
+		document.getElementById('flowrulessubmit').addEventListener('click', function () {
+			var button = this;
+			button.disabled = true;
+			post('setvendorrule', {
+				learn: rulesDialog.querySelector('select[name=learn]').value,
+				price: rulesDialog.querySelector('select[name=price]').value
+			}).then(function (answer) {
 				button.disabled = false;
 				if (answer.error) {
 					toast(answer.error, true);

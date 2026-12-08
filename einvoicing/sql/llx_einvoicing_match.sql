@@ -21,10 +21,10 @@ CREATE TABLE llx_einvoicing_match (
 	rowid integer AUTO_INCREMENT PRIMARY KEY NOT NULL,
 	entity integer DEFAULT 1 NOT NULL,
 	fk_soc integer DEFAULT 0 NOT NULL,			-- Vendor the match holds for, 0 for the match of a vendor
-	object_type varchar(16) NOT NULL,			-- What is found: 'product' or 'thirdparty'
-	match_type varchar(16) NOT NULL,			-- What it is found by: 'gtin', 'label' (label and unit of the line), 'address' (electronic address of the vendor)
+	object_type varchar(16) NOT NULL,			-- What is found: 'product', 'thirdparty' or 'buyprice' (a buying price of the vendor)
+	match_type varchar(16) NOT NULL,			-- What it is found by: 'gtin', 'label' (label and unit of the line), 'address' (electronic address of the vendor), 'vendorref' (reference the vendor writes on its invoices)
 	match_key varchar(255) NOT NULL,			-- The key, normalized
-	fk_object integer NOT NULL,					-- The product or the thirdparty found
+	fk_object integer NOT NULL,					-- The product, the thirdparty or the buying price found
 	label varchar(255),							-- What the key was made from, as the invoice wrote it
 	date_creation datetime NOT NULL,
 	tms timestamp DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

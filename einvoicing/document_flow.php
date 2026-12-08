@@ -205,7 +205,7 @@ foreach ((array) GETPOST('lines', 'array') as $key) {
 		$selectedkeys[] = $key;
 	}
 }
-if (in_array($action, array('massassign', 'masscreate', 'massunset'), true) && $permissiontosetproduct && $flow->isOpen() && $flow->vendorId() > 0) {
+if (in_array($action, array('massassign', 'masscreate', 'massunset', 'massbuyall', 'massbuynone'), true) && $permissiontosetproduct && $flow->isOpen() && $flow->vendorId() > 0) {
 	if (empty($selectedkeys)) {
 		setEventMessages($langs->trans("EInvoiceSelectLines"), null, 'warnings');
 	} elseif ($action == 'massassign') {
@@ -253,6 +253,13 @@ if (in_array($action, array('massassign', 'masscreate', 'massunset'), true) && $
 		foreach ($selectedkeys as $key) {
 			$flow->setLineProduct($key, 0);
 		}
+	} elseif (($action == 'massbuyall' || $action == 'massbuynone') && $permissiontocreateproduct) {
+		// What the import writes in the buying prices of the vendor, decided for the lines picked
+		foreach ($selectedkeys as $key) {
+			$flow->setLineBuyChoice($key, BuyPriceRules::LEARN, $action == 'massbuyall');
+			$flow->setLineBuyChoice($key, BuyPriceRules::PRICE, $action == 'massbuyall');
+		}
+		setEventMessages($langs->trans($action == 'massbuyall' ? "EInvoiceBuyMassAllDone" : "EInvoiceBuyMassNoneDone", count($selectedkeys)), null, 'mesgs');
 	}
 	header("Location: ".$selfurl);
 	exit;
@@ -298,6 +305,7 @@ $screenattributes = array(
 	'msg-retry' => $langs->transnoentitiesnoconv("EInvoiceRetry"),
 	'msg-noresult' => $langs->transnoentitiesnoconv("NoRecordFound"),
 	'msg-search' => $langs->transnoentitiesnoconv("EInvoiceTypeToSearch"),
+	'msg-search-buyref' => $langs->transnoentitiesnoconv("EInvoiceBuyRefSearch"),
 	'msg-blocked' => $langs->transnoentitiesnoconv("EInvoiceImportBlocked"),
 );
 print '<div id="flowscreen" class="hidden"';
@@ -334,6 +342,15 @@ if (!empty($header)) {
 	}
 	if ($permissiontosetvendor && $isopen) {
 		$morehtmlref .= ' <button type="button" class="flowcellbtn classfortooltip" id="flowvendoredit" title="'.ReceivedInvoiceFlow::tooltip($langs->transnoentitiesnoconv("EInvoiceChangeVendor")).'" aria-label="'.dol_escape_htmltag($langs->transnoentitiesnoconv("EInvoiceChangeVendor")).'">'.img_picto('', 'edit').'</button>';
+	}
+	// What the import writes in the buying prices of this vendor, for all its invoices
+	if ($flow->vendorId() > 0 && $permissiontocreateproduct && $isopen) {
+		$vendorrule = BuyPriceRules::vendorRule($db, $flow->vendorId());
+		$hasrule = ($vendorrule[BuyPriceRules::LEARN] !== null || $vendorrule[BuyPriceRules::PRICE] !== null);
+		$rulehelp = $langs->transnoentitiesnoconv("EInvoiceVendorRuleButton").' - '.$langs->transnoentitiesnoconv("EInvoiceVendorRuleSummary",
+			$langs->transnoentitiesnoconv(BuyPriceRules::vendorDecision($db, $flow->vendorId(), BuyPriceRules::LEARN) ? "Yes" : "No"),
+			$langs->transnoentitiesnoconv(BuyPriceRules::vendorDecision($db, $flow->vendorId(), BuyPriceRules::PRICE) ? "Yes" : "No"));
+		$morehtmlref .= ' <button type="button" class="flowcellbtn classfortooltip'.($hasrule ? ' flowruleset' : '').'" id="flowrulesedit" title="'.ReceivedInvoiceFlow::tooltip($rulehelp).'" aria-label="'.dol_escape_htmltag($rulehelp).'"><span class="fa fa-tags'.($hasrule ? '' : ' opacitymedium').'"></span></button>';
 	}
 	$sellerids = array();
 	$docsiren = ReceivedInvoiceVendor::documentSiren($header);
@@ -506,6 +523,10 @@ if (!empty($flow->lines)) {
 			$massbar .= '<option value="masscreate">'.$langs->trans("EInvoiceMassCreate").'</option>';
 		}
 		$massbar .= '<option value="massunset">'.$langs->trans("EInvoiceMassUnset").'</option>';
+		if ($permissiontocreateproduct) {
+			$massbar .= '<option value="massbuyall">'.$langs->trans("EInvoiceBuyMassAll").'</option>';
+			$massbar .= '<option value="massbuynone">'.$langs->trans("EInvoiceBuyMassNone").'</option>';
+		}
 		$massbar .= '</select>';
 		$massbar .= '<input type="button" class="button smallpaddingimp" id="flowmassconfirm" value="'.dol_escape_htmltag($langs->trans("Confirm")).'" disabled>';
 		if (!empty($conf->use_javascript_ajax)) {
@@ -544,7 +565,7 @@ if (!empty($flow->lines)) {
 			print '<td class="center"><input type="checkbox" class="flowlinecheck" name="lines[]" value="'.$key.'" aria-label="'.dol_escape_htmltag($label).'"></td>';
 		}
 		print '<td class="opacitymedium small">'.dol_escape_htmltag((string) ($line['lineid'] ?? '')).'</td>';
-		print '<td>'.dol_escape_htmltag($reffourn).'</td>';
+		print '<td class="flowrefcell" data-line="'.$key.'">'.$flow->renderRefCell($key, $permissiontosetproduct && $permissiontocreateproduct).'</td>';
 		print '<td class="tdoverflowmax300" title="'.dol_escape_htmltag($label).'">'.dol_escape_htmltag($label).'</td>';
 		print '<td class="right nowraponall">'.dol_escape_htmltag((string) ($line['billedquantity'] ?? '')).' '.dol_escape_htmltag((string) ($line['billedquantityunitcode'] ?? '')).'</td>';
 		print '<td class="right nowraponall">'.price($unitprice).'</td>';
@@ -604,6 +625,34 @@ if (!empty($flow->lines)) {
 		}
 	}
 	print '</form>';
+}
+
+// What the import writes in the buying prices of the vendor, for all its invoices: as the setup says, or
+// its own rule
+if ($flow->vendorId() > 0 && $permissiontocreateproduct && $isopen) {
+	$vendorrule = BuyPriceRules::vendorRule($db, $flow->vendorId());
+	print '<dialog id="flowrulesdialog" class="flowdialog" aria-labelledby="flowrulestitle">';
+	print '<div class="flowdialogtitle" id="flowrulestitle">'.$langs->transnoentitiesnoconv("EInvoiceVendorRuleTitle", dol_escape_htmltag($flow->vendor->name)).'</div>';
+	print '<p class="opacitymedium">'.$langs->trans("EInvoiceVendorRuleHelp").'</p>';
+	print '<table class="noborder centpercent flowrulestable">';
+	foreach (array(BuyPriceRules::LEARN => 'EInvoiceVendorRuleLearn', BuyPriceRules::PRICE => 'EInvoiceVendorRulePrice') as $what => $labelkey) {
+		$current = $vendorrule[$what];
+		$setuplabel = $langs->transnoentitiesnoconv("EInvoiceVendorRuleAsSetup", $langs->transnoentitiesnoconv(BuyPriceRules::setupDecision($what) ? "Yes" : "No"));
+		print '<tr class="oddeven"><td><label for="flowrule'.$what.'">'.$langs->trans($labelkey).'</label>';
+		print '<div class="small opacitymedium">'.$langs->trans($labelkey.'Help').'</div></td>';
+		print '<td class="right"><select id="flowrule'.$what.'" name="'.$what.'" class="flat minwidth200">';
+		print '<option value=""'.($current === null ? ' selected' : '').'>'.dol_escape_htmltag($setuplabel).'</option>';
+		print '<option value="1"'.($current === 1 ? ' selected' : '').'>'.$langs->trans("Yes").'</option>';
+		print '<option value="0"'.($current === 0 ? ' selected' : '').'>'.$langs->trans("No").'</option>';
+		print '</select></td></tr>';
+	}
+	print '</table>';
+	print '<div class="small opacitymedium paddingtop">'.$langs->trans("EInvoiceVendorRuleLinesHelp").'</div>';
+	print '<div class="flowdialogbuttons">';
+	print '<button type="button" class="button button-cancel flowdialogcancel">'.$langs->trans("Cancel").'</button>';
+	print '<button type="button" class="button" id="flowrulessubmit">'.$langs->trans("Save").'</button>';
+	print '</div>';
+	print '</dialog>';
 }
 
 // Choose the vendor: the thirdparties that look like it first, any other one by a search

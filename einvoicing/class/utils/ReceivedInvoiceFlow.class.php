@@ -27,6 +27,7 @@ require_once __DIR__.'/../document.class.php';
 require_once __DIR__.'/../protocols/ProtocolManager.class.php';
 require_once __DIR__.'/ReceivedInvoiceVendor.class.php';
 require_once __DIR__.'/EInvoicingMatch.class.php';
+require_once __DIR__.'/BuyPriceRules.class.php';
 
 /**
  * Everything is read from the documents stored when the flow was collected: the access point is not
@@ -59,7 +60,7 @@ class ReceivedInvoiceFlow
 	public $vendorChosen = false;
 	/** @var array{res:int,message:string}	Lookup of the vendor on the identifiers of the document */
 	public $vendorLookup = array('res' => 0, 'message' => '');
-	/** @var array{socid?:int,lines?:array<string,int>}	Choices of the user for this invoice */
+	/** @var array{socid?:int,lines?:array<string,int>,learn?:array<string,int>,price?:array<string,int>}	Choices of the user for this invoice */
 	public $choices = array();
 
 	/**
@@ -201,7 +202,7 @@ class ReceivedInvoiceFlow
 	 * The product the import would give a line, and how it is found.
 	 *
 	 * @param	string	$key	Key of the line
-	 * @return	array{res:int,message:string,matchtype?:string,routingtype?:string,action?:string}	'res' > 0 the product, 0 none, < 0 an error the setup has to solve
+	 * @return	array{res:int,message:string,matchtype?:string,routingtype?:string,buyref?:string,action?:string}	'res' > 0 the product, 0 none, < 0 an error the setup has to solve
 	 */
 	public function lineMatch($key)
 	{
@@ -559,6 +560,218 @@ class ReceivedInvoiceFlow
 	}
 
 	/**
+	 * Unit price of a line, its discounts taken, as the import writes it.
+	 *
+	 * @param	string	$key	Key of the line
+	 * @return	float
+	 */
+	public function lineUnitPrice($key)
+	{
+		$line = $this->lines[$key] ?? array();
+		if (is_object($this->protocol) && method_exists($this->protocol, 'resolveLineUnitPrice')) {
+			return (float) $this->protocol->resolveLineUnitPrice($line);
+		}
+
+		return (float) ($line['netpriceamount'] ?? 0);
+	}
+
+	/**
+	 * Decide for this invoice whether the import adds the reference of a line as a buying price of the
+	 * vendor (BuyPriceRules::LEARN) or writes its price on it (BuyPriceRules::PRICE).
+	 *
+	 * @param	string	$key		Key of the line
+	 * @param	string	$what		BuyPriceRules::LEARN or BuyPriceRules::PRICE
+	 * @param	bool	$value		Yes or no
+	 * @return	bool
+	 */
+	public function setLineBuyChoice($key, $what, $value)
+	{
+		if (!isset($this->lines[$key]) || !in_array($what, array(BuyPriceRules::LEARN, BuyPriceRules::PRICE), true)) {
+			return false;
+		}
+		$this->choices[$what][$key] = ($value ? 1 : 0);
+
+		return Document::writeFlowChoices((string) $this->document->provider, (string) $this->document->flow_id, $this->choices);
+	}
+
+	/**
+	 * What the import will do with the buying price of a line.
+	 *
+	 * kind: '' nothing to write (no reference, no product, or a product chosen for this invoice or given
+	 * by default), 'new' the reference is not a buying price of the product yet, 'same' its buying price
+	 * has the price of the line, 'price' its buying price has another price. decided: what the import
+	 * will do of it, for 'new' and 'price'.
+	 *
+	 * @param	string	$key	Key of the line
+	 * @return	array{kind:string,ref:string,buyref:string,buyprice:?array{rowid:int,productid:int,ref:string,quantity:float,unitprice:float,discount:float,netunitprice:float},unitprice:float,decided:bool}
+	 */
+	public function buyPriceState($key)
+	{
+		$state = array('kind' => '', 'ref' => '', 'buyref' => '', 'buyprice' => null, 'unitprice' => 0.0, 'decided' => false);
+		$state['ref'] = trim((string) ($this->lines[$key]['prodsellerid'] ?? ''));
+		if ($state['ref'] === '' || $this->vendorId() <= 0) {
+			return $state;
+		}
+		$match = $this->lineMatch($key);
+		$matchtype = (string) ($match['matchtype'] ?? '');
+		if ($match['res'] <= 0 || in_array($matchtype, array('defaultrouting', 'chosen'), true)) {
+			return $state;
+		}
+		$state['buyref'] = ($matchtype == 'alias') ? (string) ($match['buyref'] ?? '') : $state['ref'];
+		$state['unitprice'] = $this->lineUnitPrice($key);
+		$state['buyprice'] = BuyPriceRules::buyPrice($this->db, $this->vendorId(), (int) $match['res'], $state['buyref']);
+		if ($state['buyprice'] === null) {
+			$state['kind'] = 'new';
+			$state['decided'] = BuyPriceRules::lineDecision($this->db, $this->vendorId(), $this->choices, $key, BuyPriceRules::LEARN);
+		} elseif (BuyPriceRules::samePrice($state['buyprice']['netunitprice'], $state['unitprice'])) {
+			$state['kind'] = 'same';
+		} else {
+			$state['kind'] = 'price';
+			$state['decided'] = BuyPriceRules::lineDecision($this->db, $this->vendorId(), $this->choices, $key, BuyPriceRules::PRICE);
+		}
+
+		return $state;
+	}
+
+	/**
+	 * Link the reference a line is invoiced under to a buying price of the vendor (the reference it is
+	 * ordered by): the next invoices find its product by it, and it is never added as a buying price.
+	 *
+	 * @param	string	$key		Key of the line
+	 * @param	int		$rowid		Buying price of the vendor
+	 * @param	User	$user		User
+	 * @return	array{res:int,message:string}	1 linked, -1 refused (see message)
+	 */
+	public function setLineAlias($key, $rowid, $user)
+	{
+		global $langs;
+
+		$ref = trim((string) ($this->lines[$key]['prodsellerid'] ?? ''));
+		$target = BuyPriceRules::buyPriceById($this->db, $rowid, $this->vendorId());
+		if ($ref === '' || $target === null) {
+			return array('res' => -1, 'message' => $langs->transnoentitiesnoconv("ErrorRecordNotFound"));
+		}
+		$result = BuyPriceRules::setAlias($this->db, $this->vendorId(), $ref, $rowid, $user);
+		if ($result == -1) {
+			return array('res' => -1, 'message' => $langs->transnoentitiesnoconv("EInvoiceBuyRefIsABuyPrice", $ref));
+		}
+		if ($result < 0) {
+			return array('res' => -1, 'message' => $this->db->lasterror());
+		}
+		// The product comes from the buying price now: a product chosen for this invoice would hide it
+		$this->setLineProduct($key, 0);
+
+		return array('res' => 1, 'message' => $langs->transnoentitiesnoconv("EInvoiceBuyRefLinked", $ref, $target['ref']));
+	}
+
+	/**
+	 * Undo the link of the reference a line is invoiced under.
+	 *
+	 * @param	string	$key		Key of the line
+	 * @return	array{res:int,message:string}	1 done, 0 there was none, -1 on error
+	 */
+	public function removeLineAlias($key)
+	{
+		global $langs;
+
+		$ref = trim((string) ($this->lines[$key]['prodsellerid'] ?? ''));
+		$result = BuyPriceRules::removeAlias($this->db, $this->vendorId(), $ref);
+		if ($result < 0) {
+			return array('res' => -1, 'message' => $this->db->lasterror());
+		}
+
+		return array('res' => $result, 'message' => $langs->transnoentitiesnoconv($result > 0 ? "EInvoiceBuyRefUnlinked" : "EInvoiceNothingToForget", $ref));
+	}
+
+	/**
+	 * Part of the cell "Dolibarr product" saying what the import will write in the buying prices of the
+	 * vendor, with the choice of it for this invoice.
+	 *
+	 * @param	string	$key		Key of the line
+	 * @param	bool	$canedit	The user may decide it
+	 * @return	string				HTML
+	 */
+	public function renderBuyPriceInfo($key, $canedit)
+	{
+		global $langs;
+
+		$state = $this->buyPriceState($key);
+		if ($state['kind'] === '' || !is_object($this->vendor)) {
+			return '';
+		}
+		$out = '<div class="flowbuy small">';
+		if ($state['kind'] == 'same') {
+			$out .= '<div class="opacitymedium">'.$langs->trans("EInvoiceBuyPriceUpToDate", price($state['unitprice'])).'</div>';
+		} else {
+			if ($state['kind'] == 'new') {
+				$what = BuyPriceRules::LEARN;
+				$text = $langs->transnoentitiesnoconv("EInvoiceBuyRefLearn", '<b>'.dol_escape_htmltag($state['buyref']).'</b>');
+				$help = $langs->transnoentitiesnoconv("EInvoiceBuyRefLearnHelp", $state['buyref'], $this->vendor->name);
+			} else {
+				$what = BuyPriceRules::PRICE;
+				$old = (float) ($state['buyprice']['netunitprice'] ?? 0);
+				$change = '';
+				if ($old != 0) {
+					$percent = round(($state['unitprice'] - $old) / $old * 100, 1);
+					$change = ' <span class="'.($percent > 0 ? 'flowbuyup' : 'flowbuydown').'">('.($percent > 0 ? '+' : '').price($percent, 0, $langs, 0, 0, 1).' %)</span>';
+				}
+				$text = $langs->trans("EInvoiceBuyPriceUpdate", price($old), '<b>'.price($state['unitprice']).'</b>').$change;
+				$help = $langs->transnoentitiesnoconv("EInvoiceBuyPriceUpdateHelp", $this->vendor->name, $state['buyref']);
+			}
+			$tip = ' <span class="classfortooltip" title="'.self::tooltip($help).'">'.img_picto('', 'info', 'class="opacitymedium"').'</span>';
+			if ($canedit) {
+				$out .= '<div><label class="flowbuychoice"><input type="checkbox" class="flowbuytoggle" data-line="'.$key.'" data-what="'.$what.'"'.($state['decided'] ? ' checked' : '').'> '.$text.'</label>'.$tip.'</div>';
+			} else {
+				$out .= '<div>'.($state['decided'] ? '' : '<span class="opacitymedium">'.$langs->trans("EInvoiceBuyNotWritten").'</span> ').$text.$tip.'</div>';
+			}
+		}
+		$out .= '</div>';
+
+		return $out;
+	}
+
+	/**
+	 * Cell "Vendor product ref" of a line: the reference invoiced, the reference of the vendor it is
+	 * linked to, and the button to link it to one when it may be the invoiced one of a known reference.
+	 *
+	 * @param	string	$key		Key of the line
+	 * @param	bool	$canedit	The user may link it
+	 * @return	string				HTML
+	 */
+	public function renderRefCell($key, $canedit)
+	{
+		global $langs;
+
+		$ref = trim((string) ($this->lines[$key]['prodsellerid'] ?? ''));
+		$out = '<span class="flowref">'.dol_escape_htmltag($ref).'</span>';
+		if ($ref === '' || $this->vendorId() <= 0 || !is_object($this->vendor)) {
+			return $out;
+		}
+		$canedit = $canedit && $this->isOpen();
+		$match = $this->lineMatch($key);
+		if (($match['matchtype'] ?? '') == 'alias') {
+			$buyref = (string) ($match['buyref'] ?? '');
+			$out .= '<div class="flowrefalias small nowraponall"><span class="classfortooltip" title="'.self::tooltip($langs->transnoentitiesnoconv("EInvoiceBuyRefAlias", $ref, $buyref)).'">';
+			$out .= img_picto('', 'link', 'class="pictofixedwidth opacitymedium"').dol_escape_htmltag($buyref).'</span>';
+			if ($canedit) {
+				$help = $langs->transnoentitiesnoconv("EInvoiceBuyRefUnlinkHelp", $ref);
+				$out .= ' <button type="button" class="btn-low-emphasis --btn-icon flowbuyunlink classfortooltip" data-line="'.$key.'" title="'.self::tooltip($help).'" aria-label="'.dol_escape_htmltag($help).'"><span class="fa fa-unlink"></span></button>';
+			}
+			$out .= '</div>';
+			return $out;
+		}
+		// A reference found nowhere, or not yet in the buying prices: it may be the invoiced one of a
+		// reference known for the vendor
+		if ($canedit && ($match['res'] == 0 || $this->buyPriceState($key)['kind'] == 'new')) {
+			$label = $langs->transnoentitiesnoconv("EInvoiceBuyRefLink");
+			$help = $label.' : '.$langs->transnoentitiesnoconv("EInvoiceBuyRefLinkHelp", $ref, $this->vendor->name, $ref);
+			$out .= ' <button type="button" class="btn-low-emphasis --btn-icon flowbuylink classfortooltip" data-line="'.$key.'" title="'.self::tooltip($help).'" aria-label="'.dol_escape_htmltag($label).'"><span class="fa fa-link"></span></button>';
+		}
+
+		return $out;
+	}
+
+	/**
 	 * Cell "Dolibarr product" of a line: the product and how it is found, or what the import will do,
 	 * with the actions the user has on it.
 	 *
@@ -583,6 +796,8 @@ class ReceivedInvoiceFlow
 			$matchtype = (string) ($match['matchtype'] ?? '');
 			if ($matchtype == 'chosen') {
 				$how = $langs->trans("EInvoiceProductChosenForThisInvoice");
+			} elseif ($matchtype == 'alias') {
+				$how = $langs->trans("EInvoiceProductFoundByAlias");
 			} elseif ($matchtype == 'defaultrouting') {
 				$routingtype = (string) ($match['routingtype'] ?? '');
 				$how = $langs->trans($routingtype == 'catchall' ? 'LineRoutedToCatchallProduct' : ($routingtype == 'service' ? 'LineRoutedToDefaultService' : 'LineRoutedToDefaultProduct'));
@@ -616,11 +831,16 @@ class ReceivedInvoiceFlow
 			}
 		}
 
-		// Remembering for the vendor: offered on a product the line got otherwise than by its reference
-		if ($match['res'] > 0 && $this->vendorId() > 0 && !in_array((string) ($match['matchtype'] ?? ''), array('defaultrouting'), true)) {
+		// Remembering for the vendor: offered on a product the line got otherwise than by its reference.
+		// A reference not yet a buying price of the product is decided for the import below (learn), and
+		// an invoiced reference linked to another one is never one.
+		if ($match['res'] > 0 && $this->vendorId() > 0 && !in_array((string) ($match['matchtype'] ?? ''), array('defaultrouting', 'alias'), true)) {
 			$remember = $this->rememberKey($key);
+			$remembered = ($remember['type'] !== '' && $this->rememberedProduct($remember) == (int) $match['res']);
+			if ($remember['type'] == 'ref' && !$remembered && ($match['matchtype'] ?? '') != 'chosen') {
+				$remember['type'] = '';
+			}
 			if ($remember['type'] !== '') {
-				$remembered = ($this->rememberedProduct($remember) == (int) $match['res']);
 				// Plain texts, escaped once for the tooltip and once for the attribute (see tooltip())
 				$help = $langs->transnoentitiesnoconv(self::rememberLangKey($remember['type'], 'EInvoiceRememberOn', 'Help'), $this->vendor->name, $remember['label']);
 				if ($remembered && $canedit && $cancreate) {
@@ -636,6 +856,7 @@ class ReceivedInvoiceFlow
 		if ($how !== '') {
 			$out .= '<div class="small opacitymedium">'.$how.'</div>';
 		}
+		$out .= $this->renderBuyPriceInfo($key, $canedit && $cancreate);
 		$out .= '</div>';
 
 		return $out;

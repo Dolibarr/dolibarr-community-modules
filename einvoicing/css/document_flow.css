@@ -183,3 +183,49 @@ td.col-title:has(+ td .flowmassbar) {
 .fa.flowmimexml {
 	color: #2e7d32;
 }
+
+/* Reference invoiced, with the reference of the vendor it stands for */
+.flowrefcell .btn-low-emphasis {
+	vertical-align: middle;
+	margin-left: 4px;
+}
+/* Button with low emphasis of the core, from Dolibarr 19: the bare minimum before (the core rule wins after) */
+.btn-low-emphasis {
+	background: none;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+	color: var(--colortextlink, inherit);
+}
+.flowrefalias {
+	margin-top: 2px;
+}
+
+/* What the import writes in the buying prices of the vendor, under the product of a line */
+.flowbuy {
+	margin-top: 4px;
+}
+.flowbuy > div + div {
+	margin-top: 2px;
+}
+.flowbuychoice {
+	cursor: pointer;
+}
+.flowbuychoice input {
+	vertical-align: middle;
+	margin: 0 4px 0 0;
+}
+/* A price going up is the one to look at twice */
+.flowbuyup {
+	color: #b15f00;
+}
+.flowbuydown {
+	color: #2e7d32;
+}
+/* The vendor has its own rule: the button says so */
+.flowcellbtn.flowruleset .fa {
+	color: var(--colortextlink);
+}
+.flowrulestable td {
+	padding: 8px 6px;
+}

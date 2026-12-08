@@ -19,8 +19,8 @@
  *		\file       einvoicing/ajax/flow_choice.php
  *		\ingroup    einvoicing
  *		\brief      Choices of the user on the screen of a received invoice, saved without reloading it:
- *					the product of a line, remembering it for the vendor, the vendor of the invoice, and
- *					the searches of products and thirdparties they need.
+ *					the product of a line, remembering it for the vendor, the vendor of the invoice, what
+ *					the import writes in the buying prices of the vendor, and the searches they need.
  *
  *		POST only, with the token of the page (the CSRF protection of the core checks it). Answers JSON.
  */
@@ -185,6 +185,22 @@ if ($action == 'setvendor') {
 	einvoicingFlowAnswer($result['res'] > 0 ? array('message' => $result['message'], 'reload' => 1) : array('error' => $result['message']), $result['res'] > 0 ? 200 : 422);
 }
 
+// What the import may write in the buying prices of the vendor, for all its invoices
+if ($action == 'setvendorrule') {
+	if (!$cancreate || $flow->vendorId() <= 0) {
+		einvoicingFlowAnswer(array('error' => $langs->transnoentitiesnoconv("NotEnoughPermissions")), 403);
+	}
+	$values = array();
+	foreach (array(BuyPriceRules::LEARN, BuyPriceRules::PRICE) as $what) {
+		$posted = GETPOST($what, 'aZ09');
+		$values[$what] = ($posted === '1' ? 1 : ($posted === '0' ? 0 : null));
+	}
+	if (BuyPriceRules::setVendorRule($db, $flow->vendorId(), $values[BuyPriceRules::LEARN], $values[BuyPriceRules::PRICE], $user) < 0) {
+		einvoicingFlowAnswer(array('error' => $db->lasterror()), 500);
+	}
+	einvoicingFlowAnswer(array('message' => $langs->transnoentitiesnoconv("EInvoiceVendorRuleSaved", $flow->vendor->name), 'reload' => 1));
+}
+
 // The actions on a line
 if (!$canedit || $flow->vendorId() <= 0) {
 	einvoicingFlowAnswer(array('error' => $langs->transnoentitiesnoconv("NotEnoughPermissions")), 403);
@@ -192,6 +208,13 @@ if (!$canedit || $flow->vendorId() <= 0) {
 $key = GETPOST('line', 'aZ09');
 if (!isset($flow->lines[$key])) {
 	einvoicingFlowAnswer(array('error' => $langs->transnoentitiesnoconv("ErrorRecordNotFound")), 404);
+}
+// The buying prices of the vendor, to link the reference a line is invoiced under to one of them
+if ($action == 'searchbuyref') {
+	if (!$cancreate) {
+		einvoicingFlowAnswer(array('error' => $langs->transnoentitiesnoconv("NotEnoughPermissions")), 403);
+	}
+	einvoicingFlowAnswer(array('results' => BuyPriceRules::searchVendorRefs($db, $flow->vendorId(), GETPOST('q', 'alphanohtml'), trim((string) ($flow->lines[$key]['prodsellerid'] ?? '')))));
 }
 $previous = $flow->lineMatch($key);
 $answer = array('line' => $key, 'previous' => (($previous['matchtype'] ?? '') == 'chosen') ? (int) $previous['res'] : 0);
@@ -233,11 +256,41 @@ if ($action == 'setproduct' || $action == 'unsetproduct') {
 	}
 	$answer['message'] = $result['message'];
 	$answer['undo'] = 'remember';
+} elseif ($action == 'setlinebuy') {
+	if (!$cancreate) {
+		einvoicingFlowAnswer(array('error' => $langs->transnoentitiesnoconv("NotEnoughPermissions")), 403);
+	}
+	$what = GETPOST('what', 'aZ09');
+	$value = GETPOSTINT('value') > 0;
+	if (!$flow->setLineBuyChoice($key, $what, $value)) {
+		einvoicingFlowAnswer(array('error' => $langs->transnoentitiesnoconv("ErrorFailToCreateFile", 'choices.json')), 500);
+	}
+	$answer['message'] = $langs->transnoentitiesnoconv(($what == BuyPriceRules::LEARN ? 'EInvoiceBuyChoiceLearn' : 'EInvoiceBuyChoicePrice').($value ? 'Yes' : 'No'));
+} elseif ($action == 'setalias') {
+	if (!$cancreate) {
+		einvoicingFlowAnswer(array('error' => $langs->transnoentitiesnoconv("NotEnoughPermissions")), 403);
+	}
+	$result = $flow->setLineAlias($key, GETPOSTINT('rowid'), $user);
+	if ($result['res'] <= 0) {
+		einvoicingFlowAnswer(array('error' => $result['message']), 422);
+	}
+	$answer['message'] = $result['message'];
+	$answer['undo'] = 'unsetalias';
+} elseif ($action == 'unsetalias') {
+	if (!$cancreate) {
+		einvoicingFlowAnswer(array('error' => $langs->transnoentitiesnoconv("NotEnoughPermissions")), 403);
+	}
+	$result = $flow->removeLineAlias($key);
+	if ($result['res'] < 0) {
+		einvoicingFlowAnswer(array('error' => $result['message']), 500);
+	}
+	$answer['message'] = $result['message'];
 } else {
 	einvoicingFlowAnswer(array('error' => 'Unknown action'), 400);
 }
 
 $answer['cell'] = $flow->renderProductCell($key, $canedit, $cancreate);
+$answer['refcell'] = $flow->renderRefCell($key, $canedit && $cancreate);
 $answer['blockers'] = $flow->importBlockers();
 $answer['blockersshown'] = $flow->importBlockers(false);	// Under the button: the badge of the lines says the rest
 $answer['missing'] = 0;

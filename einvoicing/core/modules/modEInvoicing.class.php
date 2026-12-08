@@ -711,6 +711,11 @@ class modEInvoicing extends DolibarrModules
 
 		$result = $this->_init($sql, $options);
 
+		// What the import writes in the buying prices of the vendors became two options: written once, an
+		// installation that already used the module keeps what the import did, a new one writes nothing
+		require_once __DIR__.'/../../class/utils/BuyPriceRules.class.php';
+		BuyPriceRules::materializeSetup($this->db);
+
 		// Disabled, the _init contains already the launch of update_x.y.z.sql sorted by name.
 		//$updatesql = file_get_contents(dol_buildpath('/einvoicing/sql/update_v1.1.0.sql'));
 		//run_sql($updatesql);	// The run_sql is a SQL error tolerant function.

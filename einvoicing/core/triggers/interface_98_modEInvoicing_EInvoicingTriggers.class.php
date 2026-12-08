@@ -156,6 +156,28 @@ class InterfaceEInvoicingTriggers extends DolibarrTriggers
 				}
 			}
 
+			// What the import of its received invoices writes in the buying prices of this vendor. '' leaves
+			// the decision to the setup. A save that does not carry the fields (API, mass action, import)
+			// leaves the rule untouched.
+			if (GETPOSTISSET('einvoicing_buyprice_learn_refs') || GETPOSTISSET('einvoicing_buyprice_update_prices')) {
+				require_once dirname(__DIR__, 2) . '/class/utils/BuyPriceRules.class.php';
+				$current = BuyPriceRules::vendorRule($this->db, $socId);
+				$values = array();
+				foreach (array(BuyPriceRules::LEARN, BuyPriceRules::PRICE) as $what) {
+					$htmlname = 'einvoicing_' . BuyPriceRules::RULE_NAMES[$what];
+					if (!GETPOSTISSET($htmlname)) {
+						$values[$what] = $current[$what];
+						continue;
+					}
+					$posted = GETPOST($htmlname, 'aZ09');
+					$values[$what] = ($posted === '1' ? 1 : ($posted === '0' ? 0 : null));
+				}
+				if (BuyPriceRules::setVendorRule($this->db, $socId, $values[BuyPriceRules::LEARN], $values[BuyPriceRules::PRICE], $user) < 0) {
+					$error++;
+					$this->errors[] = $this->db->lasterror();
+				}
+			}
+
 			// Identifier this customer gave us as its supplier, sent as BT-29 (issue #1151). An empty value
 			// deletes it. A save that does not carry the field (API, mass action, import) leaves it untouched.
 			if (GETPOSTISSET('einvoicing_seller_id_by_buyer')) {
