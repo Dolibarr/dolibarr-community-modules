@@ -165,7 +165,7 @@ function einvoicingBuyPriceCurrencyArgs($buyprice, $current = null)
 		return array(0.0, 'HT', 1.0, '');
 	}
 	// update_buyprice() needs it and does not load it
-	require_once DOL_DOCUMENT_ROOT.'/multicurrency/class/multicurrency.class.php';
+	require_once DOL_DOCUMENT_ROOT.'/multicurrency/class/multicurrency.class.php'; // @phpstan-ignore requireOnce.fileNotFound
 
 	$code = ($current !== null ? (string) $current->fourn_multicurrency_code : '');
 	$rate = ($current !== null ? (float) $current->fourn_multicurrency_tx : 0.0);
