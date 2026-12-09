@@ -1649,7 +1649,7 @@ class EInvoicing
 	 */
 	private function _checkThirdpartyViaExternalAPIs($thirdparty)
 	{
-		global $langs;
+		global $conf, $langs;
 
 		$warnings = [];
 
@@ -1664,7 +1664,14 @@ class EInvoicing
 			$siren = substr(removeAllSpaces(idprof($thirdparty)), 0, 9);
 			$apiUrl = 'https://recherche-entreprises.api.gouv.fr/search?q=' . urlencode($siren) . '&per_page=5';
 
-			$response = getURLContent($apiUrl, 'GET', '', 1, ['Accept: application/json']);
+			// Asked once per SIREN and request (BILL_VALIDATE then afterPDFCreation check the same third party, a mass action
+			// each invoice), with a short timeout instead of the 5 + 30 s of the core, since the check is optional.
+			if (!isset($conf->cache['einvoicing_registry'][$siren])) {
+				$timeout = getDolGlobalInt('EINVOICING_API_VALIDATION_TIMEOUT', 5);
+				// @phpstan-ignore arguments.count (the two timeouts are arguments of getURLContent() since Dolibarr 22, ignored before)
+				$conf->cache['einvoicing_registry'][$siren] = getURLContent($apiUrl, 'GET', '', 1, ['Accept: application/json'], array('http', 'https'), 0, -1, min(3, $timeout), $timeout);
+			}
+			$response = $conf->cache['einvoicing_registry'][$siren];
 
 			if ($response['http_code'] !== 200) {
 				// API unreachable: log and continue without blocking
@@ -3088,7 +3095,7 @@ class EInvoicing
 			'0' => $langs->trans("No"),
 		);
 
-		return $form->selectarray('merge_line_charges', $options, $current, 0, 0, 0, '', 0, 0, 0, '', 'minwidth200 maxwidth300 widthcentpercentminusx');
+		return $form->selectarray('merge_line_charges', $options, $current, 0, 0, 0, '', 0, 0, 0, '', 'minwidth200 maxwidth300 maxwidth200onsmartphone widthcentpercentminusx');
 	}
 
 	/**
@@ -3118,16 +3125,16 @@ class EInvoicing
 			if (version_compare(DOL_VERSION, '22.0.0', '<')) {
 				// Before v22, select_produits_fournisseurs() uses print instead of return
 				ob_start();
-				$form->select_produits_fournisseurs($socid, $selected, $htmlname, $filtertype, '', array(), 0, 1, 'maxwidth300');
+				$form->select_produits_fournisseurs($socid, $selected, $htmlname, $filtertype, '', array(), 0, 1, 'maxwidth300 maxwidth200onsmartphone widthcentpercentminusx');
 				$out = ob_get_clean();
 			} else {
-				$out = $form->select_produits_fournisseurs($socid, $selected, $htmlname, $filtertype, '', array(), 0, 1, 'maxwidth300', '', 1);
+				$out = $form->select_produits_fournisseurs($socid, $selected, $htmlname, $filtertype, '', array(), 0, 1, 'maxwidth300 maxwidth200onsmartphone widthcentpercentminusx', '', 1);
 			}
 		} else {
 			// Combo: select_produits_fournisseurs() asks the list without any limit, so it loads every
 			// product of the database. Call the list the way the core calls it for its own combos, with
 			// the number of products the user allowed in a select.
-			$out = $form->select_produits_fournisseurs_list($socid, $selected, $htmlname, $filtertype, '', '', $status, 0, getDolGlobalInt('PRODUIT_LIMIT_SIZE', 1000), 1, 'maxwidth300', getDolGlobalInt('SUPPLIER_SHOW_STOCK_IN_PRODUCTS_COMBO'));
+			$out = $form->select_produits_fournisseurs_list($socid, $selected, $htmlname, $filtertype, '', '', $status, 0, getDolGlobalInt('PRODUIT_LIMIT_SIZE', 1000), 1, 'maxwidth300 maxwidth200onsmartphone widthcentpercentminusx', getDolGlobalInt('SUPPLIER_SHOW_STOCK_IN_PRODUCTS_COMBO'));
 		}
 
 		$status = $savstatus;

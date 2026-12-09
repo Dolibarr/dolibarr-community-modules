@@ -1035,12 +1035,12 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 							'action' => $res['action'],
 							// A postponed flow says itself what happened when it can: only the caller knows
 							// whether the document was unreadable or referenced an invoice that is missing.
-							'businessmessage' => (empty($res['businessmessage']) ? $langs->trans("CantReadTheDocumentOfTheImportedInvoice", $flow['flowId']) : $res['businessmessage'])
-								. $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help')
+							'businessmessage' => (empty($res['businessmessage']) ? $langs->transnoentitiesnoconv("CantReadTheDocumentOfTheImportedInvoice", dol_escape_htmltag((string) $flow['flowId'])) : $res['businessmessage'])
+								. $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help')
 						);
 
 						dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " postponed: " . $res['message'], LOG_WARNING, 0, "_einvoicing");
-						$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . $res['message'];
+						$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . einvoicingSafeMessageHtml((string) $res['message']);
 
 						$postponedFlows++;
 						continue;
@@ -1057,7 +1057,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 						);
 						// Some error return directly the business action to do.
 						if (!empty($res['businessmessage'])) {
-							$actions[$rescode]['businessmessage'] = $res['businessmessage'] . $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
+							$actions[$rescode]['businessmessage'] = $res['businessmessage'] . $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 						}
 
 						// Complete the $actions array with the Business error message for common known cases.
@@ -1074,12 +1074,12 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 									}
 									$infostring .= ($infostring ? ', ' : '');
 									$infostring .= $langs->transnoentitiesnoconv($transdatakey);
-									$infostring .= ': '.$dataval;
+									$infostring .= ': '.dol_escape_htmltag((string) $dataval);
 								}
 							}
-							$actions[$rescode]['businessmessage'] = $langs->trans("CantFindThirdpartyFromTheImportedInvoice", $infostring);
+							$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("CantFindThirdpartyFromTheImportedInvoice", $infostring);
 							// Add technical message in tooltip on the picto
-							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
+							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 						}
 						if ($rescode == 'PRODUCT_NOT_FOUND') {
 							$langs->load("products");
@@ -1088,7 +1088,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 								$socid = $res['actiondata']['socid'];
 								$tmpthirdparty = new Societe($db);
 								$tmpthirdparty->fetch($socid);
-								$infostring .= $langs->transnoentitiesnoconv("Supplier") . ': ' . $tmpthirdparty->name;
+								$infostring .= $langs->transnoentitiesnoconv("Supplier") . ': ' . dol_escape_htmltag((string) $tmpthirdparty->name);
 							}
 							foreach ($res['actiondata'] ?? [] as $datakey => $dataval) {
 								if ($datakey && $dataval && in_array($datakey, array('supplierref', 'label'))) {
@@ -1101,16 +1101,16 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 									}
 									$infostring .= ($infostring ? ', ' : '');
 									$infostring .= $langs->transnoentitiesnoconv($transdatakey);
-									$infostring .= ': '.$dataval;
+									$infostring .= ': '.dol_escape_htmltag((string) $dataval);
 								}
 							}
-							$actions[$rescode]['businessmessage'] = $langs->trans("CantFindProductFromTheImportedInvoice", $infostring);
+							$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("CantFindProductFromTheImportedInvoice", $infostring);
 							// Add technical message in tooltip on the picto
-							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
+							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 						}
 					}
 					dol_syslog(__METHOD__ . " Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], LOG_DEBUG, 0, "_einvoicing");
-					$errormessage = "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . $res['message'];
+					$errormessage = "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']);
 					$results_messages[] = $errormessage;
 					$error_messages[] = $errormessage;
 
@@ -1119,7 +1119,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 
 				// If res == 0, the flow is stored but not attached to an object: it is still a new flow, so count it as synced
 				if ($res['res'] == 0) {
-					$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " skipped: " . $res['message'] . "</span>";
+					$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " skipped: " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
 					$syncedFlows++;
 					//$lastsuccessfullSyncronizedFlow = $flow['flowId'];
 				}
@@ -1258,7 +1258,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 		);
 
 		if ($response['status_code'] != 200) {
-			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to retrieve flow metadata for flowId: " . $flowId);
+			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to retrieve flow metadata for flowId: " . dol_escape_htmltag((string) $flowId));
 		}
 
 		// Process flow data
@@ -1266,7 +1266,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 		try {
 			$flowData = json_decode($response['response'], true);
 		} catch (Exception $e) {
-			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to parse the json answer for flowId: " . $flowId);
+			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to parse the json answer for flowId: " . dol_escape_htmltag((string) $flowId));
 		}
 
 		$provider = getDolGlobalString('EINVOICING_PDP');
@@ -1325,7 +1325,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 				if (!empty($document->tracking_idref)) {
 					$res = $factureObj->fetch(0, $document->tracking_idref);
 					if ($res < 0) {
-						return array('res' => -1, 'message' => "ERROR_FETCH_INVOICE Failed to fetch customer invoice for flowId: " . $flowId);
+						return array('res' => -1, 'message' => "ERROR_FETCH_INVOICE Failed to fetch customer invoice for flowId: " . dol_escape_htmltag((string) $flowId));
 					} elseif ($res == 0) {
 						$returnRes = 1;
 						$returnMessage = 'Source invoice not found for '.$document->flow_id;
@@ -1387,7 +1387,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					return array(
 						'res' => -1,
 						'postponeflow' => 1,
-						'message' => $errorcode . " No document this module can read for SupplierInvoice flow (flowId: " . $flowId . ") - " . implode(' | ', $importable['attempts']),
+						'message' => $errorcode . " No document this module can read for SupplierInvoice flow (flowId: " . dol_escape_htmltag((string) $flowId) . ") - " . implode(' | ', $importable['attempts']),
 						'actioncode' => 'CONVERSION_FORMAT_NOT_SUPPORTED',
 						'actionurl' => '',
 						'action' => $action,
@@ -1424,7 +1424,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					if ($res['res'] < 0) {
 						$retarray = array(
 							'res' => -1,
-							'message' => "Failed to create supplier invoice from E-invoice document for flowId: " . $flowId . ". " . $res['message']
+							'message' => "Failed to create supplier invoice from E-invoice document for flowId: " . dol_escape_htmltag((string) $flowId) . ". " . einvoicingSafeMessageHtml((string) $res['message'])
 						);
 						$retarray['actioncode'] = $res['actioncode'] ?? null;
 						$retarray['actionurl'] = $res['actionurl'] ?? null;
@@ -1465,7 +1465,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 
 						//return array('res' => 0, 'message' => "supplier invoice already exists for flowId: " . $flowId . ". " . $res['message']);
 						$returnRes = 1;		// If invoice did already exists, we process one more line from list of flows, so we must return 1, even if nothing was done.
-						$returnMessage = "Supplier invoice " . $supplierInvoiceObj->ref . " created or already existing for flowId: " . $flowId . ". " . $res['message'];
+						$returnMessage = "Supplier invoice " . $supplierInvoiceObj->ref . " created or already existing for flowId: " . dol_escape_htmltag((string) $flowId) . ". " . einvoicingSafeMessageHtml((string) $res['message']);
 					}
 				} catch (Exception $e) {
 					$exceptionmessage = $e->getMessage();
@@ -1521,11 +1521,11 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					return array(
 						'res' => -1,
 						'postponeflow' => 1,
-						'message' => "Failed to retrieve flow details (neither 'Original' nor 'Converted' document) for flowId: " . $flowId,
+						'message' => "Failed to retrieve flow details (neither 'Original' nor 'Converted' document) for flowId: " . dol_escape_htmltag((string) $flowId),
 						'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 						'actionurl' => '',
 						'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-						'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+						'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 					);
 				}
 				$cdarXml = $flowResponse['response'];
@@ -1574,11 +1574,11 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 						return array(
 							'res' => -1,
 							'postponeflow' => 1,
-							'message' => "FlowId " . $flowId . " - Failed to fetch customer invoice using CDAR IssuerAssignedID/ref: " . $issuerAssignedID,
+							'message' => "FlowId " . dol_escape_htmltag((string) $flowId) . " - Failed to fetch customer invoice using CDAR IssuerAssignedID/ref: " . dol_escape_htmltag((string) $issuerAssignedID),
 							'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 							'actionurl' => '',
 							'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-							'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+							'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 						);
 					}
 					if ($factureObj->entity && $factureObj->entity != $conf->entity) {
@@ -1640,7 +1640,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 									'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 									'actionurl' => '',
 									'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-									'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+									'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 								);
 							}
 						} else {
@@ -1719,11 +1719,11 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					return array(
 						'res' => -1,
 						'postponeflow' => 1,
-						'message' => "FlowId " . $flowId . " - Error processing CDAR document - " . $e->getMessage(),
+						'message' => "FlowId " . dol_escape_htmltag((string) $flowId) . " - Error processing CDAR document - " . dol_escape_htmltag($e->getMessage()),
 						'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 						'actionurl' => '',
 						'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-						'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+						'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 					);
 				}
 

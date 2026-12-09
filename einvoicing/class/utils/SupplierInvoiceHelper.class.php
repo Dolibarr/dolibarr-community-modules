@@ -374,7 +374,9 @@ class SupplierInvoiceHelper
 			$dolSupplierInvoiceVatDetails = $details['vat_by_rate'];
 			foreach ($parsedHeader['taxBreakdown'] as $taxDetailsByRate) {
 				if ($taxDetailsByRate['typeCode'] === 'VAT') {
-					$currentRate = (string) $taxDetailsByRate['rateApplicablePercent'];
+					// BT-119 is absent from a group outside the scope of VAT (BR-O-05) and optional for an
+					// exempt one: its lines are imported at a zero rate, so that is the rate to look for.
+					$currentRate = (string) price2num($taxDetailsByRate['rateApplicablePercent'] ?? 0);
 					if (array_key_exists($currentRate, $dolSupplierInvoiceVatDetails)) {
 						$dolVatAmount = $dolSupplierInvoiceVatDetails[$currentRate]['vat_amount'];
 						$dolVatBasis = $dolSupplierInvoiceVatDetails[$currentRate]['vat_basis_amount'];
@@ -753,6 +755,17 @@ class SupplierInvoiceHelper
 		// too. Nothing is attached in the ordinary case and the sums are zero (issue #948).
 		$deposits = self::linkedDepositTotals((int) $invoice->id);
 		$sign = self::documentSign($invoice, $announcedTtc);
+
+		// Method 1 (XP Z12-014 3.2.19 option 1): when the deposit is deducted through a negative reprise
+		// line (EXT-FR-FE-BG-06), BT-110 and BT-112 are already net of the deposit and BT-113 is zero.
+		// Compare the stored invoice totals directly before adding the linked deposit back for Method 2.
+		if ($deposits['ttc'] > 0
+			&& ($announcedPrepaid === null || einvoicingAmountsEqual((float) $announcedPrepaid, 0.0))
+			&& einvoicingAmountsEqual($sign * (float) $invoice->total_tva, (float) $announcedTva)
+			&& einvoicingAmountsEqual($sign * (float) $invoice->total_ttc, (float) $announcedTtc)) {
+			return true;
+		}
+
 		$invoiceTva = $sign * ((float) $invoice->total_tva + $deposits['tva']);
 		$invoiceTtc = $sign * ((float) $invoice->total_ttc + $deposits['ttc']);
 
@@ -1398,7 +1411,7 @@ class SupplierInvoiceHelper
 
 		$langs->loadLangs(array('bills', 'einvoicing@einvoicing'));
 
-		$action = $langs->trans('CheckTheSupplierInvoicesCarryingTheReference', $ref);
+		$action = $langs->transnoentitiesnoconv('CheckTheSupplierInvoicesCarryingTheReference', dol_escape_htmltag((string) $ref));
 		$action .= ' <a class="butAction small smallpaddingimp nomarginleft" href="' . DOL_URL_ROOT . '/fourn/facture/list.php?search_refsupplier=' . urlencode((string) $ref) . '&socid=' . $socId . '" target="_blank">';
 		$action .= '<i class="fas fa-search"></i> ';
 		$action .= $langs->trans('ModifySupplierInvoice');
@@ -1408,7 +1421,7 @@ class SupplierInvoiceHelper
 			'res' => -1,
 			'postponeflow' => 1,
 			'message' => self::refLookupErrorMessage($code, $ref, $context),
-			'businessmessage' => $langs->trans('CantResolveReferenceOfTheImportedInvoice', $documentno, (string) $ref),
+			'businessmessage' => $langs->transnoentitiesnoconv('CantResolveReferenceOfTheImportedInvoice', dol_escape_htmltag($documentno), dol_escape_htmltag((string) $ref)),
 			'actioncode' => 'LINKED_INVOICE_LOOKUP_FAILED',
 			'actionurl' => 'none',
 			'actiondata' => array('supplierref' => (string) $ref, 'linkedref' => $documentno, 'socid' => $socId),
