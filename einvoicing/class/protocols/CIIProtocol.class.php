@@ -2442,7 +2442,7 @@ class CIIProtocol extends AbstractProtocol
 		$name = trim((string) ($parsedLine['prodname'] ?? ''));
 		$description = trim((string) ($parsedLine['proddesc'] ?? ''));
 		$characteristics = $this->buildProductCharacteristicsText($parsedLine);
-		
+
 		if ($description === $name) {
 			// Append product characteristics to the name
 			if (!empty($characteristics)) {
@@ -2450,7 +2450,7 @@ class CIIProtocol extends AbstractProtocol
 			}
 			return $name;
 		}
-		
+
 		if (!empty($characteristics)) {
 			$description = dol_concatdesc($description, $characteristics);
 		}
@@ -2889,7 +2889,7 @@ class CIIProtocol extends AbstractProtocol
 						),
 					];
 					break;
-				
+
 				case 'productCharacteristics':
 					// CII: ram:ApplicableProductCharacteristic
 					$result[] = [
