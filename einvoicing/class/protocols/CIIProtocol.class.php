@@ -299,6 +299,8 @@ class CIIProtocol extends AbstractProtocol
 
 			'prodname' => './ram:SpecifiedTradeProduct/ram:Name',
 			'proddesc' => './ram:SpecifiedTradeProduct/ram:Description',
+			// ── Product characteristics (CII: ApplicableProductCharacteristic) ──
+			'productCharacteristics' => '__MULTI__./ram:SpecifiedTradeProduct/ram:ApplicableProductCharacteristic',
 			'prodsellerid' => './ram:SpecifiedTradeProduct/ram:SellerAssignedID',
 			'prodbuyerid' => './ram:SpecifiedTradeProduct/ram:BuyerAssignedID',
 			'prodglobalidtype' => './ram:SpecifiedTradeProduct/ram:GlobalID/@schemeID',
@@ -2439,13 +2441,49 @@ class CIIProtocol extends AbstractProtocol
 	{
 		$name = trim((string) ($parsedLine['prodname'] ?? ''));
 		$description = trim((string) ($parsedLine['proddesc'] ?? ''));
-
+		$characteristics = $this->buildProductCharacteristicsText($parsedLine);
+		
 		if ($description === $name) {
+			// Append product characteristics to the name
+			if (!empty($characteristics)) {
+				return dol_concatdesc($name, $characteristics);
+			}
 			return $name;
 		}
-
+		
+		if (!empty($characteristics)) {
+			$description = dol_concatdesc($description, $characteristics);
+		}
 		return dol_concatdesc($name, $description);
 	}
+
+	/**
+	 * Build a text string from product characteristics (BT-X-15).
+	 * CII: ram:ApplicableProductCharacteristic (ram:CharacteristicName + ram:CharacteristicValue)
+	 * UBL: cac:AdditionalItemProperty (cbc:Name + cbc:Value)
+	 *
+	 * @param	array<string,mixed>		$parsedLine		One line as parseInvoiceLines() returns it
+	 * @return	string						Concatenated characteristics text, empty string if none
+	 */
+	private function buildProductCharacteristicsText(array $parsedLine): string
+	{
+		$chars = $parsedLine['productCharacteristics'] ?? array();
+		if (empty($chars) || !is_array($chars)) {
+			return '';
+		}
+
+		$parts = array();
+		foreach ($chars as $char) {
+			$charDescription = trim((string) ($char['Description'] ?? ''));
+			$charValue = trim((string) ($char['Value'] ?? ''));
+			if (!empty($charDescription) && !empty($charValue)) {
+				$parts[] = $charDescription . ': ' . $charValue;
+			}
+		}
+
+		return implode(' | ', $parts);
+	}
+
 
 	/**
 	 * Lines of a received document that has none (MINIMUM and BASIC WL profiles): one per VAT rate of its breakdown (BG-23).
@@ -2849,6 +2887,14 @@ class CIIProtocol extends AbstractProtocol
 							$this->getXPathValue($xpath, 'ram:FormattedIssueDateTime/qdt:DateTimeString', $n)
 								?? $this->getXPathValue($xpath, 'ram:IssueDateTime/udt:DateTimeString', $n)
 						),
+					];
+					break;
+				
+				case 'productCharacteristics':
+					// CII: ram:ApplicableProductCharacteristic
+					$result[] = [
+						'Description' => $this->getXPathValue($xpath, 'ram:Description', $n),
+						'Value' => $this->getXPathValue($xpath, 'ram:Value', $n),
 					];
 					break;
 
