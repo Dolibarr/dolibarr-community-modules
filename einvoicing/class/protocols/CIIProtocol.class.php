@@ -299,7 +299,7 @@ class CIIProtocol extends AbstractProtocol
 
 			'prodname' => './ram:SpecifiedTradeProduct/ram:Name',
 			'proddesc' => './ram:SpecifiedTradeProduct/ram:Description',
-			// ── Product characteristics (CII: ApplicableProductCharacteristic) ──
+			// ── Product characteristics (CII: ApplicableProductCharacteristic) BG-32 ──
 			'productCharacteristics' => '__MULTI__./ram:SpecifiedTradeProduct/ram:ApplicableProductCharacteristic',
 			'prodsellerid' => './ram:SpecifiedTradeProduct/ram:SellerAssignedID',
 			'prodbuyerid' => './ram:SpecifiedTradeProduct/ram:BuyerAssignedID',
@@ -2458,7 +2458,7 @@ class CIIProtocol extends AbstractProtocol
 	}
 
 	/**
-	 * Build a text string from product characteristics (BT-X-15).
+	 * Build a text string from product characteristics (BG-32 BT-160 BT-161).
 	 * CII: ram:ApplicableProductCharacteristic (ram:CharacteristicName + ram:CharacteristicValue)
 	 * UBL: cac:AdditionalItemProperty (cbc:Name + cbc:Value)
 	 *
