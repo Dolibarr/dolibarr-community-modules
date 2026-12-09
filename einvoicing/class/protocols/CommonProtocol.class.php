@@ -2826,6 +2826,11 @@ trait CommonProtocol
 		$sqlLinked .= " AND fk_target = " . ((int) $supplierInvoice->id) . " AND targettype = '" . $db->escape($supplierInvoice->element) . "'";
 		$resqlLinked = $db->query($sqlLinked);
 		if ($resqlLinked && $db->num_rows($resqlLinked) > 0) {
+			// A draft imported before the project was set on the order, or before this feature, gets it now
+			$order = new CommandeFournisseur($db);
+			if ($order->fetch($orderId) > 0) {
+				$this->_setSupplierInvoiceProjectFromPurchaseOrder($supplierInvoice, $order);
+			}
 			return '';
 		}
 
@@ -2839,6 +2844,8 @@ trait CommonProtocol
 			// insertExtraFields() silently ignores keys that are not defined for facture_fourn.
 			$order = new CommandeFournisseur($db);
 			if ($order->fetch($orderId) > 0) {
+				$this->_setSupplierInvoiceProjectFromPurchaseOrder($supplierInvoice, $order);
+
 				$order->fetch_optionals();
 				if (!empty($order->array_options)) {
 					$supplierInvoice->fetch_optionals();
@@ -2860,6 +2867,30 @@ trait CommonProtocol
 
 		dol_syslog(get_class($this) . '::_linkSupplierInvoiceToPurchaseOrder Failed to link order ' . $orderId . ' to invoice ' . $supplierInvoice->id . ': ' . $supplierInvoice->error, LOG_ERR);
 		return '';
+	}
+
+	/**
+	 * Set on an inbound supplier invoice the project of the purchase order it is linked to.
+	 *
+	 * A project already set on the invoice (by hand on a draft imported again) is kept. Non-blocking:
+	 * a failure is only logged, like the rest of the order reconciliation (issue #303).
+	 *
+	 * @param 	FactureFournisseur 	$supplierInvoice 	Supplier invoice linked to the order (must expose ->id)
+	 * @param 	CommandeFournisseur $order 				Purchase order, fetched
+	 * @return 	int 									1 if the project was set, 0 if nothing to do, -1 on error
+	 */
+	private function _setSupplierInvoiceProjectFromPurchaseOrder($supplierInvoice, $order)
+	{
+		if (!isModEnabled('project') || empty($order->fk_project) || !empty($supplierInvoice->fk_project)) {
+			return 0;
+		}
+
+		if ($supplierInvoice->setProject((int) $order->fk_project) < 0) {
+			dol_syslog(get_class($this) . '::_setSupplierInvoiceProjectFromPurchaseOrder Failed to set project ' . ((int) $order->fk_project) . ' on invoice ' . ((int) $supplierInvoice->id) . ': ' . $supplierInvoice->error, LOG_WARNING);
+			return -1;
+		}
+
+		return 1;
 	}
 
 	/**
