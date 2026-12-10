@@ -416,3 +416,24 @@ INSERT INTO llx_c_einvoicing_untdid4451 (code, label, active, position) VALUES
 	('TXD', 'EInvoicingUntdid4451TXD', 1, 399),
 	('WHI', 'EInvoicingUntdid4451WHI', 0, 400),
 	('ZZZ', 'EInvoicingUntdid4451ZZZ', 1, 401);
+
+-- Reception journal: a received flow is recorded as soon as it is collected, then processed from that record.
+-- processing_status: received, docs_pending, processing, imported, error. A record written before has been processed.
+ALTER TABLE llx_einvoicing_document ADD COLUMN processing_status varchar(16) DEFAULT NULL;
+ALTER TABLE llx_einvoicing_document ADD COLUMN processing_message text DEFAULT NULL;
+ALTER TABLE llx_einvoicing_document ADD COLUMN nb_attempts integer DEFAULT 0;
+ALTER TABLE llx_einvoicing_document ADD COLUMN date_lastattempt datetime DEFAULT NULL;
+UPDATE llx_einvoicing_document SET processing_status = 'imported' WHERE processing_status IS NULL;
+ALTER TABLE llx_einvoicing_document ADD INDEX idx_einvoicing_document_processing_status (processing_status);
+-- One record per flow. Not created while duplicates written by concurrent synchronizations remain: the setup
+-- page lists them, and the synchronization still checks before inserting.
+ALTER TABLE llx_einvoicing_document ADD UNIQUE INDEX uk_einvoicing_document_flow (entity, provider, flow_id);
+
+-- The flows left in the manual-action queue, which the reception journal replaces, go into the journal
+-- without their documents: the next synchronization asks the access point for them by their flow id,
+-- then processes them. Run again on each activation, a flow already in the journal is left as it is.
+-- The queue table is kept for one more version, in case a flow has to be looked up there.
+INSERT INTO llx_einvoicing_document (date_creation, fk_user_creat, status, flow_id, flow_type, flow_direction, tracking_idref, updatedat, submittedat, provider, entity, processing_status, nb_attempts, date_lastattempt)
+SELECT sp.date_creation, sp.fk_user_creat, 0, sp.flow_id, sp.flow_type, sp.flow_direction, sp.tracking_idref, sp.flow_updatedat, COALESCE(sp.flow_updatedat, sp.date_creation), sp.provider, sp.entity, 'docs_pending', sp.nb_attempts, sp.date_lastattempt
+FROM llx_einvoicing_sync_pending as sp
+WHERE sp.status = 0 AND NOT EXISTS (SELECT d.rowid FROM llx_einvoicing_document as d WHERE d.entity = sp.entity AND d.provider = sp.provider AND d.flow_id = sp.flow_id);

@@ -88,6 +88,17 @@ class Document extends CommonObject
 	const STATUS_CANCELED = 9;
 
 	/**
+	 * Reception journal. A flow is recorded as soon as it is collected, with its documents stored on disk,
+	 * then processed from that record. A record written by an older version has been processed.
+	 */
+	const PROCESSING_RECEIVED = 'received';			// Collected with its documents, waiting to be processed
+	const PROCESSING_DOCS_PENDING = 'docs_pending';	// Collected, but the platform did not give its documents yet
+	const PROCESSING_PROCESSING = 'processing';		// Taken by a synchronization that is processing it
+	const PROCESSING_IMPORTED = 'imported';			// Processed: the invoice is imported, or the status recorded
+	const PROCESSING_ERROR = 'error';				// The last processing failed, see processing_message
+	const PROCESSING_TO_VALIDATE = 'to_validate';	// Received supplier invoice waiting for a user to import it (reception mode 'validate')
+
+	/**
 	 *  'type' field format:
 	 *  	'integer', 'integer:ObjectClass:PathToClass[:AddCreateButtonOrNot[:Filter[:Sortfield]]]',
 	 *  	'select' (list of values are in 'options'. for integer list of values are in 'arrayofkeyval'),
@@ -167,6 +178,10 @@ class Document extends CommonObject
 		"fk_user_modif" => array("type" => "integer:User:user/class/user.class.php", "label" => "UserModif", "picto" => "user", "enabled" => "1", 'position' => 511, 'notnull' => -1, "visible" => "-2", "csslist" => "tdoverflowmax150",),
 		"response_for_debug" => array("type" => "text", "label" => "RetreivedMessage", "enabled" => "1", 'position' => 700, 'notnull' => 0, "visible" => "-1", "comment" => "Full response body (JSON) of flow"),
 		"xml_data" => array("type" => "text", "label" => "XmlData", "enabled" => "1", 'position' => 701, 'notnull' => 0, "visible" => "0", "comment" => "Document XML data (without PDF)"),
+		"processing_status" => array("type" => "varchar(16)", "label" => "EInvoiceProcessingStatus", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 160, 'notnull' => 0, "visible" => "1", "index" => "1", "arrayofkeyval" => array('docs_pending' => 'EInvoiceProcessingDocsPending', 'received' => 'EInvoiceProcessingReceived', 'to_validate' => 'EInvoiceProcessingToValidate', 'processing' => 'EInvoiceProcessingProcessing', 'imported' => 'EInvoiceProcessingImported', 'error' => 'EInvoiceProcessingError'), "comment" => "Where the flow stands in the reception journal: docs_pending, received, to_validate, processing, imported, error"),
+		"processing_message" => array("type" => "text", "label" => "EInvoiceProcessingMessage", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 161, 'notnull' => 0, "visible" => "-1", "comment" => "Last message of the processing, the business error to solve"),
+		"nb_attempts" => array("type" => "integer", "label" => "EInvoiceProcessingAttempts", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 162, 'notnull' => 0, "visible" => "-1", "comment" => "Number of processing attempts"),
+		"date_lastattempt" => array("type" => "datetime", "label" => "EInvoiceProcessingLastAttempt", "langfile" => "einvoicing@einvoicing", "enabled" => "1", 'position' => 163, 'notnull' => 0, "visible" => "-1", "comment" => "Date of the last processing attempt"),
 		//"status" => array("type" => "integer", "label" => "Status", "enabled" => "1", 'position' => 2000, 'notnull' => 1, "visible" => "0", "index" => "1", "arrayofkeyval" => array("0" => "Brouillon", "1" => "Valid&eacute;", "9" => "Annul&eacute;"), "validate" => "1",),
 	);
 	public $rowid;
@@ -200,6 +215,22 @@ class Document extends CommonObject
 	public $cdar_reason_desc;
 	public $cdar_reason_detail;
 	public $response_for_debug;
+	/**
+	 * @var ?string		Where the flow stands in the reception journal, one of the PROCESSING_* constants
+	 */
+	public $processing_status;
+	/**
+	 * @var ?string		Last message of the processing
+	 */
+	public $processing_message;
+	/**
+	 * @var ?int		Number of processing attempts
+	 */
+	public $nb_attempts;
+	/**
+	 * @var null|int|string	Date of the last processing attempt
+	 */
+	public $date_lastattempt;
 	// END MODULEBUILDER PROPERTIES
 
 	// Contains raw XML content (/!\ may not be identical to original XML content from AP file because it can be partially cleaned (like attachment files) to preserve XML size stored in database)
@@ -297,12 +328,10 @@ class Document extends CommonObject
 	 */
 	public function create(User $user, $notrigger = 0)
 	{
-		// The label and reason of a lifecycle status are free text in the CDAR, the columns hold 255 characters,
-		// the notes keep the whole text in cdar_reason_detail.
-		foreach (array('cdar_lifecycle_label', 'cdar_reason_desc') as $field) {
-			if (isset($this->$field)) {
-				$this->$field = dol_substr((string) $this->$field, 0, 255);
-			}
+		$this->truncateFreeTextFields();
+		// A record written in one go, after the processing of its flow, is a processed flow.
+		if (empty($this->processing_status)) {
+			$this->processing_status = self::PROCESSING_IMPORTED;
 		}
 		$result = $this->createCommon($user, $notrigger);
 
@@ -536,62 +565,33 @@ class Document extends CommonObject
 	/**
 	 * List the incoming invoice flows a manual product mapping can be started from, most useful first.
 	 *
-	 * Two sources, because a flow is worth mapping on both sides of the import: the queue of the flows a
-	 * synchronization could not import (llx_einvoicing_sync_pending, where a PRODUCT_NOT_FOUND lands) and
-	 * the incoming documents already received (llx_einvoicing_document). A flow held by both is listed
-	 * once, as a pending one: that is the state the user has something to do about.
+	 * They are the received supplier invoices of the reception journal: the ones not imported yet first,
+	 * since that is the state the user has something to do about, then the imported ones, where a
+	 * mapping is prepared for the next invoice of that vendor.
 	 *
-	 * The vendor is only the one Dolibarr already knows: the supplier invoice of a received document
-	 * names it, a queued flow does not (it is often queued because no third party was found), so the
-	 * issuer name carried by the document is shown instead. Nothing is guessed here - the mapping page
-	 * reads the identifiers of the seller in the document itself.
+	 * The vendor is only the one Dolibarr already knows: the supplier invoice of an imported flow names
+	 * it, a flow not imported yet does not. Nothing is guessed here - the mapping page reads the
+	 * identifiers of the seller in the document itself.
 	 *
 	 * @param	DoliDB	$db			Database handler
-	 * @param	int		$limit		Maximum number of flows read per source
-	 * @return	array<int,array{flowid:string,ref:string,date:int,socid:int,socname:string,reason:string,pending:int}>	Flows, the queued ones first, most recent first
+	 * @param	int		$limit		Maximum number of flows read
+	 * @return	array<int,array{flowid:string,ref:string,date:int,socid:int,socname:string,reason:string,pending:int}>	Flows, the ones not imported first, most recent first. The reason is the translation key of the state of a flow not imported.
 	 */
 	public static function listIncomingFlowsForMapping($db, $limit = 50)
 	{
 		$flows = array();
 		$seen = array();
+		$reasons = array(
+			self::PROCESSING_DOCS_PENDING => 'EInvoiceProcessingDocsPending',
+			self::PROCESSING_RECEIVED => 'EInvoiceProcessingReceived',
+			self::PROCESSING_TO_VALIDATE => 'EInvoiceProcessingToValidate',
+			self::PROCESSING_PROCESSING => 'EInvoiceProcessingProcessing',
+			self::PROCESSING_ERROR => 'EInvoiceProcessingError',
+		);
 
-		// Flows a synchronization left in the queue: a missing product is what this list is for, but a
-		// flow queued for another reason may carry unmapped lines too, so the reason is shown, not filtered.
-		$sql = "SELECT sp.flow_id, sp.tracking_idref, sp.reason_code, sp.match_data, sp.flow_updatedat, sp.date_creation";
-		$sql .= " FROM ".$db->prefix()."einvoicing_sync_pending as sp";
-		$sql .= " WHERE sp.entity IN (".getEntity('einvoicing').")";
-		$sql .= " AND sp.status = 0";
-		$sql .= " AND (sp.flow_direction IS NULL OR sp.flow_direction <> 'Out')";
-		$sql .= " ORDER BY sp.date_creation DESC, sp.rowid DESC";
-		$sql .= $db->plimit($limit);
-
-		$resql = $db->query($sql);
-		if (!$resql) {
-			dol_syslog(__METHOD__.' '.$db->lasterror(), LOG_ERR);
-		} else {
-			while ($obj = $db->fetch_object($resql)) {
-				$flowid = (string) $obj->flow_id;
-				if ($flowid === '' || isset($seen[$flowid])) {
-					continue;
-				}
-				$seen[$flowid] = 1;
-				$matchdata = json_decode((string) $obj->match_data, true);
-				$flows[] = array(
-					'flowid' => $flowid,
-					'ref' => (string) $obj->tracking_idref,
-					'date' => (int) $db->jdate($obj->flow_updatedat ? $obj->flow_updatedat : $obj->date_creation),
-					'socid' => 0,
-					'socname' => is_array($matchdata) ? (string) ($matchdata['name'] ?? '') : '',
-					'reason' => (string) $obj->reason_code,
-					'pending' => 1,
-				);
-			}
-			$db->free($resql);
-		}
-
-		// Documents already received. The vendor comes from the supplier invoice the flow was booked on,
-		// which is the only link between a flow and a third party this table holds.
-		$sql = "SELECT d.flow_id, d.tracking_idref, d.submittedat, s.rowid as socid, s.nom as socname";
+		// The vendor comes from the supplier invoice the flow was booked on, which is the only link
+		// between a flow and a third party this table holds.
+		$sql = "SELECT d.flow_id, d.tracking_idref, d.submittedat, d.processing_status, s.rowid as socid, s.nom as socname";
 		$sql .= " FROM ".$db->prefix()."einvoicing_document as d";
 		$sql .= " LEFT JOIN ".$db->prefix()."facture_fourn as ff ON (d.fk_element_type = 'invoice_supplier' AND ff.rowid = d.fk_element_id)";
 		$sql .= " LEFT JOIN ".$db->prefix()."societe as s ON s.rowid = ff.fk_soc";
@@ -599,7 +599,7 @@ class Document extends CommonObject
 		$sql .= " AND d.flow_direction = 'In'";
 		$sql .= " AND d.flow_type = 'SupplierInvoice'";
 		$sql .= " AND d.flow_id IS NOT NULL AND d.flow_id <> ''";
-		$sql .= " ORDER BY d.submittedat DESC, d.rowid DESC";
+		$sql .= " ORDER BY CASE WHEN d.processing_status IS NULL OR d.processing_status = '".$db->escape(self::PROCESSING_IMPORTED)."' THEN 1 ELSE 0 END, d.submittedat DESC, d.rowid DESC";
 		$sql .= $db->plimit($limit);
 
 		$resql = $db->query($sql);
@@ -615,14 +615,15 @@ class Document extends CommonObject
 				continue;
 			}
 			$seen[$flowid] = 1;
+			$reason = $reasons[(string) $obj->processing_status] ?? '';
 			$flows[] = array(
 				'flowid' => $flowid,
 				'ref' => (string) $obj->tracking_idref,
 				'date' => (int) $db->jdate($obj->submittedat),
 				'socid' => (int) $obj->socid,
 				'socname' => (string) $obj->socname,
-				'reason' => '',
-				'pending' => 0,
+				'reason' => $reason,
+				'pending' => ($reason !== '' ? 1 : 0),
 			);
 		}
 		$db->free($resql);
@@ -639,7 +640,333 @@ class Document extends CommonObject
 	 */
 	public function update(User $user, $notrigger = 0)
 	{
+		$this->truncateFreeTextFields();
+
 		return $this->updateCommon($user, $notrigger);
+	}
+
+	/**
+	 * The label and reason of a lifecycle status are free text in the CDAR, the columns hold 255 characters,
+	 * the notes keep the whole text in cdar_reason_detail.
+	 *
+	 * @return	void
+	 */
+	private function truncateFreeTextFields()
+	{
+		foreach (array('cdar_lifecycle_label', 'cdar_reason_desc') as $field) {
+			if (isset($this->$field)) {
+				$this->$field = dol_substr((string) $this->$field, 0, 255);
+			}
+		}
+	}
+
+	/**
+	 * Flows recorded more than once in the reception journal. Concurrent synchronizations of older
+	 * versions could write them, and they keep the unique key of the journal from being created.
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @return	array<string,int>	Number of records by flow identifier
+	 */
+	public static function fetchDuplicateFlowRecords($db) // @phan-suppress-current-line PhanPluginMoreSpecificActualReturnType
+	{
+		$duplicates = array();
+		$sql = "SELECT flow_id, COUNT(rowid) as nb FROM ".$db->prefix()."einvoicing_document";
+		$sql .= " WHERE flow_id IS NOT NULL AND flow_id <> ''";
+		$sql .= " GROUP BY entity, provider, flow_id";
+		$sql .= " HAVING COUNT(rowid) > 1";
+		$resql = $db->query($sql);
+		if ($resql) {
+			while ($obj = $db->fetch_object($resql)) {
+				$duplicates[(string) $obj->flow_id] = (int) $obj->nb;
+			}
+			$db->free($resql);
+		}
+
+		return $duplicates;
+	}
+
+	/**
+	 * Badge telling where a flow stands in the reception journal.
+	 *
+	 * @param	string	$status		One of the PROCESSING_* constants, empty for a record older than the journal
+	 * @param	string	$message	Message of the last processing, shown on hover
+	 * @return	string				HTML
+	 */
+	public static function processingStatusBadge($status, $message = '')
+	{
+		global $langs;
+
+		$status = (string) $status;
+		if ($status === '') {
+			return '';
+		}
+		$types = array(
+			self::PROCESSING_DOCS_PENDING => 'status0',
+			self::PROCESSING_RECEIVED => 'status1',
+			self::PROCESSING_TO_VALIDATE => 'status3',
+			self::PROCESSING_PROCESSING => 'status7',
+			self::PROCESSING_IMPORTED => 'status4',
+			self::PROCESSING_ERROR => 'status8',
+		);
+		$labels = array(
+			self::PROCESSING_DOCS_PENDING => 'EInvoiceProcessingDocsPending',
+			self::PROCESSING_RECEIVED => 'EInvoiceProcessingReceived',
+			self::PROCESSING_TO_VALIDATE => 'EInvoiceProcessingToValidate',
+			self::PROCESSING_PROCESSING => 'EInvoiceProcessingProcessing',
+			self::PROCESSING_IMPORTED => 'EInvoiceProcessingImported',
+			self::PROCESSING_ERROR => 'EInvoiceProcessingError',
+		);
+		$label = isset($labels[$status]) ? $langs->trans($labels[$status]) : dol_escape_htmltag($status);
+		$title = ((string) $message !== '') ? $label.' - '.(string) $message : $label;
+
+		// The message goes in the tooltip, which dolGetBadge() escapes
+		return dolGetStatus($label, $label, '', $types[$status] ?? 'status0', 5, '', array('tooltip' => $title));
+	}
+
+	/**
+	 * Message of the processing of a flow as stored in the journal: plain text, with nothing a later
+	 * output may turn back into markup. dol_string_nohtmltag() decodes the entities, so a message
+	 * holding "&amp;lt;img ...&amp;gt;" (data of a received invoice) would come out as a tag.
+	 *
+	 * @param	string	$message	Message, text or HTML
+	 * @return	string				Plain text
+	 */
+	public static function journalMessage($message)
+	{
+		return str_replace(array('<', '>'), array("\u{2039}", "\u{203A}"), dol_string_nohtmltag((string) $message));
+	}
+
+	/**
+	 * Whether this record is a received supplier invoice still waiting in the reception journal, the
+	 * flows the screen of a received flow is for.
+	 *
+	 * @return	bool
+	 */
+	public function isWaitingReceivedInvoice()
+	{
+		return $this->flow_type == 'SupplierInvoice' && $this->flow_direction == 'In'
+			&& in_array((string) $this->processing_status, array(self::PROCESSING_DOCS_PENDING, self::PROCESSING_RECEIVED, self::PROCESSING_TO_VALIDATE, self::PROCESSING_PROCESSING, self::PROCESSING_ERROR), true);
+	}
+
+	/**
+	 * Number of received supplier invoices waiting for a user to import them.
+	 *
+	 * @param	DoliDB	$db		Database handler
+	 * @return	int
+	 */
+	public static function countFlowsToValidate($db)
+	{
+		global $conf;
+
+		$sql = "SELECT COUNT(rowid) as nb FROM ".$db->prefix()."einvoicing_document";
+		$sql .= " WHERE entity = ".((int) $conf->entity);
+		$sql .= " AND processing_status = '".$db->escape(self::PROCESSING_TO_VALIDATE)."'";
+		$resql = $db->query($sql);
+		if (!$resql) {
+			return 0;
+		}
+		$obj = $db->fetch_object($resql);
+		$db->free($resql);
+
+		return $obj ? (int) $obj->nb : 0;
+	}
+
+	/**
+	 * Directory holding the documents of a collected flow until it is processed.
+	 *
+	 * @param	string	$provider	Access point, as stored in the provider column
+	 * @param	string	$flowId		Flow identifier on the access point
+	 * @return	string				Absolute path, empty when the flow identifier is empty
+	 */
+	public static function flowStorageDir($provider, $flowId)
+	{
+		global $conf;
+
+		if ((string) $flowId === '') {
+			return '';
+		}
+		$base = $conf->einvoicing->multidir_output[$conf->entity] ?? $conf->einvoicing->dir_output;
+
+		return $base.'/flows/'.dol_sanitizeFileName((string) $provider).'/'.dol_sanitizeFileName((string) $flowId);
+	}
+
+	/**
+	 * What a user chose on the screen of a received invoice for this invoice only: the vendor it is
+	 * attached to ('socid') and the product of some of its lines ('lines', product id by line key).
+	 * Kept with the stored documents of the flow, so it goes away with them once the flow is imported.
+	 *
+	 * @param	string	$provider	Access point, as stored in the provider column
+	 * @param	string	$flowId		Flow identifier on the access point
+	 * @return	array{socid?:int,lines?:array<string,int>}
+	 */
+	public static function readFlowChoices($provider, $flowId)
+	{
+		$dir = self::flowStorageDir($provider, $flowId);
+		if ($dir === '' || !is_readable($dir.'/choices.json')) {
+			return array();
+		}
+		$choices = json_decode((string) file_get_contents($dir.'/choices.json'), true);
+
+		return is_array($choices) ? $choices : array();
+	}
+
+	/**
+	 * Record what a user chose for one received invoice, see readFlowChoices().
+	 *
+	 * @param	string								$provider	Access point, as stored in the provider column
+	 * @param	string								$flowId		Flow identifier on the access point
+	 * @param	array{socid?:int,lines?:array<string,int>}	$choices	Choices, replacing the previous ones
+	 * @return	bool
+	 */
+	public static function writeFlowChoices($provider, $flowId, array $choices)
+	{
+		$dir = self::flowStorageDir($provider, $flowId);
+		if ($dir === '' || dol_mkdir($dir) < 0) {
+			return false;
+		}
+		if (file_put_contents($dir.'/choices.json', json_encode($choices)) === false) {
+			return false;
+		}
+		dolChmod($dir.'/choices.json');
+
+		return true;
+	}
+
+	/**
+	 * Key of a line of a received invoice in the choices of a user, the same on the screen and at import:
+	 * its number, vendor reference and label, as the document gives them.
+	 *
+	 * @param	array<string,mixed>	$line	Line as parseInvoiceLines() returns it
+	 * @return	string
+	 */
+	public static function flowLineKey(array $line)
+	{
+		return md5(trim((string) ($line['lineid'] ?? '')).'|'.trim((string) ($line['prodsellerid'] ?? '')).'|'.trim((string) ($line['prodname'] ?? '')));
+	}
+
+	/**
+	 * The choices of a user for a received flow known only by its identifier, as the import knows it.
+	 *
+	 * @param	DoliDB	$db			Database handler
+	 * @param	string	$flowId		Flow identifier on the access point
+	 * @return	array{socid?:int,lines?:array<string,int>}
+	 */
+	public static function readFlowChoicesOfFlow($db, $flowId)
+	{
+		global $conf;
+
+		if ((string) $flowId === '') {
+			return array();
+		}
+		$sql = "SELECT provider FROM ".$db->prefix()."einvoicing_document";
+		$sql .= " WHERE flow_id = '".$db->escape((string) $flowId)."'";
+		$sql .= " AND entity = ".((int) $conf->entity);
+		$sql .= $db->plimit(1);
+		$resql = $db->query($sql);
+		$obj = $resql ? $db->fetch_object($resql) : null;
+
+		return $obj ? self::readFlowChoices((string) $obj->provider, (string) $flowId) : array();
+	}
+
+	/**
+	 * A draft imported from a received flow is deleted: the flow goes back to the reception journal,
+	 * waiting for validation, with the documents the import had attached to the draft. They are copied,
+	 * not moved: the core deletes the directory of the draft after this, inside a transaction files do
+	 * not follow, and a deletion that fails must not leave the draft without its e-invoice.
+	 *
+	 * Runs inside the transaction of FactureFournisseur::delete().
+	 *
+	 * @param	DoliDB				$db			Database handler
+	 * @param	FactureFournisseur	$invoice	Draft being deleted
+	 * @param	string				$provider	Access point whose flows are concerned, as the provider column stores it
+	 * @return	int								Number of flows sent back, -1 on error
+	 */
+	public static function returnImportedFlowsOfDeletedDraft($db, $invoice, $provider)
+	{
+		global $conf, $langs;
+
+		require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php'; // @phpstan-ignore requireOnce.fileNotFound
+		require_once DOL_DOCUMENT_ROOT.'/ecm/class/ecmfiles.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+
+		$sql = "SELECT rowid, flow_id FROM ".$db->prefix()."einvoicing_document";
+		$sql .= " WHERE fk_element_type = 'invoice_supplier' AND fk_element_id = ".((int) $invoice->id);
+		$sql .= " AND flow_type = 'SupplierInvoice' AND flow_direction = 'In'";
+		$sql .= " AND provider = '".$db->escape((string) $provider)."'";
+		$sql .= " AND entity = ".((int) $conf->entity);
+		$resql = $db->query($sql);
+		if (!$resql) {
+			return -1;
+		}
+		$records = array();
+		while ($obj = $db->fetch_object($resql)) {
+			$records[] = $obj;
+		}
+		if (empty($records)) {
+			return 0;
+		}
+
+		// The documents the import attached: its e-invoice and the Original kept beside it
+		$invoicedir = $conf->fournisseur->facture->dir_output.'/'.get_exdir($invoice->id, 2, 0, 0, $invoice, 'invoice_supplier').dol_sanitizeFileName($invoice->ref);
+		$imported = array();
+		if (is_dir($invoicedir)) {
+			foreach (dol_dir_list($invoicedir, 'files', 0, '', array('(\.meta|_preview.*\.png)$')) as $entry) {
+				if (!preg_match('/_(einvoice|original)\.([a-z0-9]+)$/i', $entry['name'], $reg)) {
+					continue;
+				}
+				$ecmfile = new EcmFiles($db);
+				$relativepath = preg_replace('/^'.preg_quote(DOL_DATA_ROOT.'/', '/').'/', '', $invoicedir.'/'.$entry['name']);
+				if ($ecmfile->fetch(0, '', $relativepath) <= 0 || ($ecmfile->gen_or_uploaded !== 'imported' && $ecmfile->description !== 'File imported by the einvoicing module')) {
+					continue;
+				}
+				$imported[(strtolower($reg[1]) == 'einvoice' ? 'Converted' : 'Original')] = array('path' => $invoicedir.'/'.$entry['name'], 'ext' => strtolower($reg[2]));
+			}
+		}
+
+		$langs->load('einvoicing@einvoicing');
+		foreach ($records as $record) {
+			$status = self::PROCESSING_DOCS_PENDING;	// Nothing to copy back: the next synchronization asks the access point
+			$dir = self::flowStorageDir((string) $provider, (string) $record->flow_id);
+			if (!empty($imported) && dol_mkdir($dir) >= 0) {
+				$manifest = array();
+				foreach ($imported as $docType => $file) {
+					$name = $docType.'.'.$file['ext'];
+					if (dol_copy($file['path'], $dir.'/'.$name) > 0) {
+						$manifest[$docType] = array('status_code' => 200, 'file' => $name);
+					}
+				}
+				if (!empty($manifest)) {
+					file_put_contents($dir.'/manifest.json', json_encode($manifest));
+					dolChmod($dir.'/manifest.json');
+					$status = self::PROCESSING_TO_VALIDATE;
+				}
+			}
+			$sql = "UPDATE ".$db->prefix()."einvoicing_document";
+			$sql .= " SET processing_status = '".$db->escape($status)."'";
+			$sql .= ", processing_message = '".$db->escape($langs->transnoentitiesnoconv('EInvoiceDraftDeleted', $invoice->ref))."'";
+			$sql .= " WHERE rowid = ".((int) $record->rowid);
+			if (!$db->query($sql)) {
+				return -1;
+			}
+		}
+
+		return count($records);
+	}
+
+	/**
+	 * Remove the documents stored for a collected flow.
+	 *
+	 * @param	string	$provider	Access point, as stored in the provider column
+	 * @param	string	$flowId		Flow identifier on the access point
+	 * @return	void
+	 */
+	public static function deleteStoredFlowFiles($provider, $flowId)
+	{
+		require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php';
+
+		$dir = self::flowStorageDir($provider, $flowId);
+		if ($dir !== '' && is_dir($dir)) {
+			dol_delete_dir_recursive($dir);
+		}
 	}
 
 	/**
@@ -651,7 +978,12 @@ class Document extends CommonObject
 	 */
 	public function delete(User $user, $notrigger = 0)
 	{
-		return $this->deleteCommon($user, $notrigger);
+		$result = $this->deleteCommon($user, $notrigger);
+		if ($result > 0) {
+			self::deleteStoredFlowFiles((string) $this->provider, (string) $this->flow_id);
+		}
+
+		return $result;
 		//return $this->deleteCommon($user, $notrigger, 1);
 	}
 
@@ -723,16 +1055,18 @@ class Document extends CommonObject
 			return array('res' => -1, 'message' => (string) ($res['message'] ?? ''));
 		}
 
-		// The record the import has just written for this flow. Without it there is nothing to move
-		// onto this line, which then stays as it is.
+		// The import writes onto the record of its flow (see AbstractPDPProvider::storeProcessedDocument()),
+		// which is this line. A record written beside it comes from a provider or a version that still
+		// creates one per import, and is moved onto this line below.
 		$importedRecord = $this->fetchRecordWrittenByImport();
 		if (!($importedRecord instanceof Document)) {
-			dol_syslog(__METHOD__.' imported flow '.$this->flow_id.' again but found no record written by the import to move onto record '.$this->id, LOG_WARNING);
+			$this->fetch($this->id);
 			if ($lifecycleNotAttached) {
 				return array('res' => -1, 'message' => $langs->trans('EInvoiceReimportLifecycleNotAttached').' '.(string) ($res['message'] ?? ''));
 			}
+			$invoiceId = (int) $this->fk_element_id;
 
-			return array('res' => ($draftId > 0 ? $draftId : 1), 'message' => (string) ($res['message'] ?? ''));
+			return array('res' => ($invoiceId > 0 ? $invoiceId : ($draftId > 0 ? $draftId : 1)), 'message' => (string) ($res['message'] ?? ''));
 		}
 
 		// The invoice the import has just booked the document on, to send the user straight to it.
@@ -1247,10 +1581,14 @@ class Document extends CommonObject
 		if ($key === 'tracking_idref') {
 			return $this->getElementNomUrl();
 		}
-		// These fields store text read from a received e-invoice (lifecycle and acknowledgement data, and
-		// the recap the list page builds from them): keep only the plain line and bold tags, escape the
-		// rest, so a row stored before the source escaping was added is rendered inert as well.
-		if (in_array($key, array('recap', 'cdar_lifecycle_label', 'cdar_reason_desc', 'cdar_reason_detail', 'ack_status', 'ack_reason_code', 'ack_info'))) {
+		// These fields store text read from a received e-invoice or answered by the access point (flow
+		// identifiers, lifecycle and acknowledgement data, messages of the processing, the recap the list
+		// page builds from them): keep only the plain line and bold tags, escape the rest, so a row stored
+		// before the source escaping was added is rendered inert as well. The core prints as is a value
+		// that looks like HTML.
+		if (in_array($key, array('recap', 'cdar_lifecycle_label', 'cdar_reason_desc', 'cdar_reason_detail', 'ack_status', 'ack_reason_code', 'ack_info',
+			'flow_id', 'call_id', 'provider', 'flow_type', 'flow_direction', 'flow_syntax', 'flow_profile', 'processing_rule', 'fk_element_type',
+			'cdar_lifecycle_code', 'cdar_reason_code', 'response_for_debug', 'processing_status', 'processing_message'), true)) {
 			$value = einvoicingSafeMessageHtml((string) $value);
 		}
 

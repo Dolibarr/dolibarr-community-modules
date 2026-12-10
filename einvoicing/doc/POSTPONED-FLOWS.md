@@ -4,6 +4,13 @@ Memo. What "postponing a flow" means in this module, every case that asks for it
 to those cases **out of the box** — a module freshly activated, every delivery default left alone.
 Written 2026-09-22 against `main` of the module, checked again 2026-10-29 (module 1.4.0).
 
+> **Since the reception journal (module 1.5.0, SuperPDP)**, a received flow is stored before it is
+> processed, so nothing can leave the window any more: a flow that fails stays in the journal with
+> its status and message, and is processed again by the next run. `EINVOICING_RECEPTION_CONTINUE_ON_ERROR`
+> goes on with the other flows. Neither switch below applies to SuperPDP any more:
+> `EINVOICING_ENABLE_POSTPONE_FLOWS` is still read by the Esalink synchronization, which has no
+> journal yet, and the manual-action queue is gone (section 8).
+
 ---
 
 ## 1. The short answer
@@ -27,7 +34,6 @@ the cause. That stall is the out-of-the-box behaviour, and it is deliberate: see
 | Constant | Default | Where the default comes from |
 |---|---|---|
 | `EINVOICING_ENABLE_POSTPONE_FLOWS` | **unset → off** | Nowhere. Not installed, not in the setup screen. |
-| `EINVOICING_ENABLE_MANUAL_ACTION_QUEUE` | **unset → off** | Idem. The other opt-in, see section 8. |
 | `EINVOICING_SYNC_MARGIN_TIME_HOURS` | `12` | `modEInvoicing::$const` |
 | `EINVOICING_FLOWS_SYNC_CALL_SIZE` | `100` | `modEInvoicing::$const` |
 | `EINVOICING_FLOWS_SYNC_CALL_LIMIT` | `1` | `modEInvoicing::$const` (shows the "max flows" field) |
@@ -157,35 +163,27 @@ The module ships with the loud one.
 
 ---
 
-## 8. The other opt-in: the manual-action queue
+## 8. The manual-action queue, removed
 
-`EINVOICING_ENABLE_MANUAL_ACTION_QUEUE` (also off, also hidden) covers the *other* family — a
-missing third party, a missing product, a mixed invoice with no default routing set, a supplier
-invoice found with a different amount. It is wired in the SuperPDP synchronization only. It is
-**not** the same mechanism: the flow is written to a persistent queue
-(`sync_pending_list.php`, counted as `TotalQueuedForManualAction`), the run carries on, and the flow
-is retried **on demand** once the product or third party exists.
-
-The amount mismatch belongs to both families: it carries `postponeflow` **and** is a queue code.
-With both switches on, the postpone branch is tested first and wins; the queue only takes it when
-`EINVOICING_ENABLE_POSTPONE_FLOWS` is off.
-
-Because it persists the flow, it does not have the loss problem of section 7: leaving the
-synchronization window no longer matters, the queue still holds it. That is the difference worth
-remembering between the two opt-ins — postponing relies on the window, queueing does not.
+`EINVOICING_ENABLE_MANUAL_ACTION_QUEUE` (hidden, off) used to write a flow blocked on a missing third
+party or product, an undecided mixed-invoice default or an amount mismatch to `llx_einvoicing_sync_pending`,
+listed by `sync_pending_list.php`. The reception journal holds every received flow with its status, so
+the queue and its page were removed in 1.5.0. The flows still waiting in it are put into the journal
+when the module is activated again (`update_v1.5.0.sql`), without their documents, which the next
+synchronization asks for by flow id.
 
 ---
 
 ## 9. In one table
 
-| | Out of the box | `ENABLE_POSTPONE_FLOWS` | `ENABLE_MANUAL_ACTION_QUEUE` |
+| | Out of the box | `ENABLE_POSTPONE_FLOWS` (Esalink) | Reception journal (SuperPDP) |
 |---|---|---|---|
-| Unreadable document, missing linked invoice, unreadable status | abort the whole run | skip, retried next run | not covered |
-| Amount mismatch | abort the whole run | skip, retried next run | queued, retried on demand |
-| Missing third party / product / mixed-invoice default | abort the whole run | not covered | queued, retried on demand (SuperPDP) |
-| Flows behind the faulty one | not read | read | read |
+| Unreadable document, missing linked invoice, unreadable status | abort the whole run | skip, retried next run | stays in the journal in error, retried next run |
+| Amount mismatch | abort the whole run | skip, retried next run | idem |
+| Missing third party / product / mixed-invoice default | abort the whole run | not covered | idem, or corrected on the screen of the received invoice |
+| Flows behind the faulty one | not read | read | stored; processed with `EINVOICING_RECEPTION_CONTINUE_ON_ERROR` |
 | Can a document be lost? | no | **yes**, if it leaves the window | no |
-| Where you see it | `SyncAborted` + the action to do | `TotalPostponedSync` | `TotalQueuedForManualAction` + the queue page |
+| Where you see it | `SyncAborted` + the action to do | `TotalPostponedSync` | the status column of the flow list |
 
 A missing product can also be avoided before any of this: `EINVOICING_DEFAULT_PRODUCT_CATCHALL` and
 `EINVOICING_DEFAULT_PRODUCT_CATCHALL_ID` (off by default, in the setup screen) give every line nothing

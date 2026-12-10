@@ -440,23 +440,6 @@ class modEInvoicing extends DolibarrModules
 			'object' => '',
 		);
 		/* END MODULEBUILDER LEFTMENU PDPMAPPEDVENDORREFS */
-		/* BEGIN MODULEBUILDER LEFTMENU PDPSYNCPENDING */
-		$this->menu[$r++] = array(
-			'fk_menu' => 'fk_mainmenu=billing,fk_leftmenu=einvoicing_documents',
-			'type' => 'left',
-			'titre' => 'EInvoiceSyncPending',
-			'mainmenu' => 'billing',
-			'leftmenu' => 'einvoicing_sync_pending',
-			'url' => '/einvoicing/sync_pending_list.php?mainmenu=billing&leftmenu=einvoicing',
-			'langs' => 'einvoicing@einvoicing',
-			'position' => 1004,
-			'enabled' => 'isModEnabled("einvoicing") && preg_match(\'/^(einvoicing|all)/\', $leftmenu) && !getDolGlobalString("EINVOICING_ONLY_GENERATE") && getDolGlobalInt("EINVOICING_ENABLE_MANUAL_ACTION_QUEUE")',
-			'perms' => '$user->hasRight("einvoicing", "read")',
-			'target' => '',
-			'user' => 2,
-			'object' => '',
-		);
-		/* END MODULEBUILDER LEFTMENU PDPSYNCPENDING */
 		/* BEGIN MODULEBUILDER LEFTMENU PDPSOCIETIES */
 		// $this->menu[$r++] = array(
 		// 	'fk_menu' => 'fk_mainmenu=billing,fk_leftmenu=einvoicing_billing',

@@ -1149,7 +1149,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 
 		$globalres = ($error > 0 ? -1 : 1);
 
-		$globalresultmessage = ($globalres == 1) ? $langs->trans("SyncCompletedSuccessfuly") . ($batchlimit > 0 ? ' <span class="opacitylow">(' . $langs->trans("maxNumberToProcess") . ': ' . $batchlimit . ")</span>" : "") : ($langs->trans("SyncAborted", $i, $limit, ($flow['flowId'] ?? 'N/A')));
+		$globalresultmessage = ($globalres == 1) ? $langs->trans("SyncCompletedSuccessfuly") . ($batchlimit > 0 ? ' <span class="opacitylow">(' . $langs->trans("maxNumberToProcess") . ': ' . $batchlimit . ")</span>" : "") : ($langs->transnoentitiesnoconv("SyncAborted", (string) $i, (string) $limit, dol_escape_htmltag((string) ($flow['flowId'] ?? 'N/A'))));
 
 		dol_syslog(__METHOD__ . " syncFlows end : " . $globalresultmessage, LOG_DEBUG, 0, "_einvoicing");
 
@@ -1907,7 +1907,8 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 				break;
 		}
 
-		$res = $document->create($user);
+		// A flow imported again (Document::reimport()) is written onto its record, never beside it
+		$res = $this->storeProcessedDocument($document);
 		if ($res < 0) {
 			//print_r($document->errors);
 			return array('res' => -1, 'message' => "Failed to store flow data for flowId: " . $flowId . ". Errors: " . implode(", ", $document->errors));
