@@ -1671,7 +1671,7 @@ abstract class AbstractPDPProvider
 	 * @param	string	$flowTrackingId		trackingId carried by the incoming flow's own metadata, empty when unusable
 	 * @return	int							Supplier invoice id, 0 when that flow is not booked on one (or the trackingId does not identify a flow)
 	 */
-	protected function findSupplierInvoiceByFlowId($flowTrackingId)
+	public function findSupplierInvoiceByFlowId($flowTrackingId)
 	{
 		global $db;
 
