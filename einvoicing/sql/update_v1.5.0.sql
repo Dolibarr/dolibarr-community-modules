@@ -416,3 +416,15 @@ INSERT INTO llx_c_einvoicing_untdid4451 (code, label, active, position) VALUES
 	('TXD', 'EInvoicingUntdid4451TXD', 1, 399),
 	('WHI', 'EInvoicingUntdid4451WHI', 0, 400),
 	('ZZZ', 'EInvoicingUntdid4451ZZZ', 1, 401);
+
+-- Reception journal: a received flow is recorded as soon as it is collected, then processed from that record.
+-- processing_status: received, docs_pending, processing, imported, error. A record written before has been processed.
+ALTER TABLE llx_einvoicing_document ADD COLUMN processing_status varchar(16) DEFAULT NULL;
+ALTER TABLE llx_einvoicing_document ADD COLUMN processing_message text DEFAULT NULL;
+ALTER TABLE llx_einvoicing_document ADD COLUMN nb_attempts integer DEFAULT 0;
+ALTER TABLE llx_einvoicing_document ADD COLUMN date_lastattempt datetime DEFAULT NULL;
+UPDATE llx_einvoicing_document SET processing_status = 'imported' WHERE processing_status IS NULL;
+ALTER TABLE llx_einvoicing_document ADD INDEX idx_einvoicing_document_processing_status (processing_status);
+-- One record per flow. Not created while duplicates written by concurrent synchronizations remain: the setup
+-- page lists them, and the synchronization still checks before inserting.
+ALTER TABLE llx_einvoicing_document ADD UNIQUE INDEX uk_einvoicing_document_flow (entity, provider, flow_id);
