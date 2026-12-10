@@ -27,6 +27,7 @@
  */
 
 require_once __DIR__ . '/../protocols/ProtocolManager.class.php';
+require_once __DIR__ . '/../document.class.php';
 require_once __DIR__ . '/../../lib/einvoicing.lib.php';	// removeAllSpaces(), used to normalize an electronic address
 
 
@@ -456,12 +457,15 @@ abstract class AbstractPDPProvider
 
 
 	/**
-	 * Try to get a flow data from its id and doc type, using API
+	 * Get a document of a flow from its id and doc type.
+	 *
+	 * The copy stored when the flow was collected is read first, so processing a collected flow needs
+	 * no call to the access point. The access point is asked when nothing is stored for that document.
 	 *
 	 * @param string	$flowId 		The id of the flow
 	 * @param string	$docType 		The type of document we want to return
 	 * @param string	$callType		The type of call to use when calling API
-	 * @return array{status_code:int,response:null|string|array<string,mixed>,errorCode?:string,errorMessage?:string,id?:int,call_id?:string}
+	 * @return array{status_code:int,response:null|string|array<string,mixed>,errorCode?:string,errorMessage?:string,id?:int,call_id?:string,stored?:int}
 	 */
 	public function fetchFlowData($flowId, $docType, $callType = '')
 	{
@@ -469,6 +473,24 @@ abstract class AbstractPDPProvider
 			$docType = 'Converted';
 		}
 
+		$stored = $this->readStoredFlowDocument($flowId, $docType);
+		if ($stored !== null) {
+			return $stored;
+		}
+
+		return $this->fetchFlowDataFromApi($flowId, $docType, $callType);
+	}
+
+	/**
+	 * Get a document of a flow from the access point.
+	 *
+	 * @param string	$flowId 		The id of the flow
+	 * @param string	$docType 		'Metadata', 'Original', 'Converted' or 'ReadableView'
+	 * @param string	$callType		The type of call to use when calling API, empty for an unlogged call
+	 * @return array{status_code:int,response:null|string|array<string,mixed>,errorCode?:string,errorMessage?:string,id?:int,call_id?:string}
+	 */
+	protected function fetchFlowDataFromApi($flowId, $docType, $callType = '')
+	{
 		// Retrieve the PDF file converted by Access Point
 		$flowResource = 'flows/' . $flowId;
 		$flowUrlparams = array(
@@ -714,7 +736,7 @@ abstract class AbstractPDPProvider
 	 * @param string $flowId        FlowId
 	 * @param string|null $call_id  Call ID for logging purposes
 	 *
-	 * @return array{res:int, message:string, action:string|null} Returns array with 'res' (1 on success, 0 if exists or already processed, -1 on failure) with a 'message' and an optional 'action'.
+	 * @return array{res:int, message:string, action?:string|null, actioncode?:string|null, actionurl?:string|null, actiondata?:array<string,mixed>, allactiondata?:array<string,array<string,mixed>>, postponeflow?:int, businessmessage?:string} Returns array with 'res' (1 on success, 0 if exists or already processed, -1 on failure) with a 'message' and, for a business error, the action to do. 'postponeflow' marks a failure worth retrying later.
 	 */
 	abstract public function syncFlow($flowId, $call_id = null);
 
@@ -1625,6 +1647,1035 @@ abstract class AbstractPDPProvider
 		$this->addEvent('STATUS', "EINVOICING - Status: " . $statusLabel, "EINVOICING - Status: " . $statusLabel . $reasonDetail, $supplierInvoice);
 
 		return array('res' => 1, 'message' => "FlowId " . $flowId . " - Vendor status " . $document->cdar_lifecycle_code . ($amountsReported !== '' ? " (" . $amountsReported . ")" : '') . " recorded on supplier invoice " . $supplierInvoice->ref . ($isOlderStatus ? " (older than its current status, history only)" : ''));
+	}
+
+	/**
+	 * Minutes after which a flow left in 'processing' is taken again: the run that took it has stopped
+	 * (time limit, memory) without saying how it ended.
+	 */
+	const PROCESSING_STALE_MINUTES = 30;
+
+	/**
+	 * Whether the synchronization of this access point collects the received flows into the reception
+	 * journal before processing them. The reception modes and the screen of a received flow need it.
+	 *
+	 * @return	bool
+	 */
+	public function supportsReceptionJournal()
+	{
+		return false;
+	}
+
+	/**
+	 * Whether the received supplier invoices wait for a user to import them (reception mode 'validate')
+	 * instead of being imported by the synchronization.
+	 *
+	 * @return	bool
+	 */
+	public function receptionWaitsForValidation()
+	{
+		return $this->supportsReceptionJournal() && getDolGlobalString('EINVOICING_RECEPTION_MODE') === 'validate';
+	}
+
+	/**
+	 * Name of the access point as the provider column of the reception journal stores it.
+	 *
+	 * @return	string
+	 */
+	protected function journalProviderName()
+	{
+		$provider = (string) $this->providerName;
+		if ($provider === '') {
+			$provider = getDolGlobalString('EINVOICING_PDP');
+		}
+
+		return (string) preg_replace('/ViaPartner$/', '', $provider);
+	}
+
+	/**
+	 * Read what was stored for a document of a collected flow.
+	 *
+	 * @param	string	$flowId		Flow identifier
+	 * @param	string	$docType	'Metadata', 'Original', 'Converted' or 'ReadableView'
+	 * @return	?array{status_code:int,response:?string,errorCode?:string,errorMessage?:string,stored:int}	Null when nothing is stored for that document
+	 */
+	public function readStoredFlowDocument($flowId, $docType)
+	{
+		$manifest = $this->readFlowManifest($flowId);
+		if (!isset($manifest[$docType]) || !is_array($manifest[$docType])) {
+			return null;
+		}
+		$entry = $manifest[$docType];
+		$result = array('status_code' => (int) ($entry['status_code'] ?? 0), 'response' => null, 'stored' => 1);
+		if (!empty($entry['errorCode'])) {
+			$result['errorCode'] = (string) $entry['errorCode'];
+		}
+		if (!empty($entry['errorMessage'])) {
+			$result['errorMessage'] = (string) $entry['errorMessage'];
+		}
+		if (!empty($entry['file'])) {
+			$path = Document::flowStorageDir($this->journalProviderName(), $flowId).'/'.basename((string) $entry['file']);
+			$content = is_readable($path) ? file_get_contents($path) : false;
+			if ($content === false) {
+				// The manifest outlived its file: the access point is asked again.
+				return null;
+			}
+			$result['response'] = $content;
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Store the answer of the access point for a document of a flow.
+	 *
+	 * A document is stored with its content. A definitive refusal (a 4xx other than an authentication,
+	 * timeout or rate limit) is stored too, so the processing does not ask again. Anything else, an
+	 * empty body included, is not stored: the access point is asked again later.
+	 *
+	 * @param	string	$flowId		Flow identifier
+	 * @param	string	$docType	'Metadata', 'Original', 'Converted' or 'ReadableView'
+	 * @param	array{status_code:int,response:null|string|array<string,mixed>,errorCode?:string,errorMessage?:string}	$answer	What fetchFlowDataFromApi() returned
+	 * @return	bool				True when the document itself is stored
+	 */
+	protected function storeFlowDocument($flowId, $docType, $answer)
+	{
+		$status = (int) ($answer['status_code'] ?? 0);
+		$content = $answer['response'] ?? null;
+		if (is_array($content)) {
+			$content = json_encode($content);
+		}
+		$content = (string) $content;
+
+		$entry = null;
+		if ($status == 200 && $content !== '') {
+			$entry = array('status_code' => 200, 'file' => $docType.'.'.self::flowDocumentExtension($content));
+		} elseif ($status >= 400 && $status < 500 && !in_array($status, array(401, 403, 408, 429))) {
+			$entry = array('status_code' => $status, 'errorCode' => (string) ($answer['errorCode'] ?? ''), 'errorMessage' => (string) ($answer['errorMessage'] ?? ''));
+		}
+		if ($entry === null) {
+			return false;
+		}
+
+		$dir = Document::flowStorageDir($this->journalProviderName(), $flowId);
+		if ($dir === '' || dol_mkdir($dir) < 0) {
+			dol_syslog(__METHOD__.' Cannot create the directory '.$dir.' of flow '.$flowId, LOG_ERR, 0, '_einvoicing');
+			return false;
+		}
+		if (!empty($entry['file'])) {
+			if (file_put_contents($dir.'/'.$entry['file'], $content) === false) {
+				dol_syslog(__METHOD__.' Cannot write the '.$docType.' document of flow '.$flowId, LOG_ERR, 0, '_einvoicing');
+				return false;
+			}
+			dolChmod($dir.'/'.$entry['file']);
+		}
+
+		$manifest = $this->readFlowManifest($flowId);
+		$manifest[$docType] = $entry;
+		file_put_contents($dir.'/manifest.json', json_encode($manifest));
+		dolChmod($dir.'/manifest.json');
+
+		return !empty($entry['file']);
+	}
+
+	/**
+	 * What is stored for each document of a collected flow.
+	 *
+	 * @param	string	$flowId		Flow identifier
+	 * @return	array<string,array<string,mixed>>	By docType
+	 */
+	protected function readFlowManifest($flowId)
+	{
+		$path = Document::flowStorageDir($this->journalProviderName(), $flowId).'/manifest.json';
+		if (!is_readable($path)) {
+			return array();
+		}
+		$manifest = json_decode((string) file_get_contents($path), true);
+
+		return is_array($manifest) ? $manifest : array();
+	}
+
+	/**
+	 * File extension of a document, read from its first bytes.
+	 *
+	 * @param	string	$content	Document
+	 * @return	string				'pdf', 'xml', 'json' or 'bin'
+	 */
+	protected static function flowDocumentExtension($content)
+	{
+		$start = ltrim(substr($content, 0, 64), "\xEF\xBB\xBF \t\r\n");
+		if (strpos($start, '%PDF-') === 0) {
+			return 'pdf';
+		}
+		if (strpos($start, '<') === 0) {
+			return 'xml';
+		}
+		if (strpos($start, '{') === 0 || strpos($start, '[') === 0) {
+			return 'json';
+		}
+
+		return 'bin';
+	}
+
+	/**
+	 * Documents to collect for a flow, by what the flow is.
+	 *
+	 * @param	string	$flowType		Flow type
+	 * @param	string	$flowDirection	'In' or 'Out'
+	 * @return	array{all:string[],required:string[]}	Every document to ask for, and the ones of which one at least is needed to process the flow
+	 */
+	protected function flowDocumentsToCollect($flowType, $flowDirection)
+	{
+		if ($flowType === 'SupplierInvoice' && $flowDirection === 'In' && !einvoicingReceptionDisabled()) {
+			return array('all' => array('Metadata', 'Converted', 'Original', 'ReadableView'), 'required' => array('Converted', 'Original', 'ReadableView'));
+		}
+		if (in_array($flowType, array('CustomerInvoiceLC', 'SupplierInvoiceLC'), true)) {
+			return array('all' => array('Metadata', 'Original', 'Converted'), 'required' => array('Original', 'Converted'));
+		}
+
+		return array('all' => array('Metadata'), 'required' => array());
+	}
+
+	/**
+	 * Ask the access point for the documents of a flow and store them.
+	 *
+	 * @param	string	$flowId			Flow identifier
+	 * @param	string	$flowType		Flow type
+	 * @param	string	$flowDirection	'In' or 'Out'
+	 * @return	bool					True when the flow can be processed from what is stored
+	 */
+	protected function collectFlowDocuments($flowId, $flowType, $flowDirection)
+	{
+		$toCollect = $this->flowDocumentsToCollect($flowType, $flowDirection);
+		$manifest = $this->readFlowManifest($flowId);
+
+		foreach ($toCollect['all'] as $docType) {
+			if (isset($manifest[$docType])) {
+				continue;	// Already answered, by a document or a definitive refusal
+			}
+			// Metadata is read on every flow and was never logged, the documents are logged as the import did
+			$callType = ($docType == 'Metadata' ? '' : (strpos($flowType, 'LC') !== false ? 'get_flow_for_lifecycle_status' : 'get_flow_for_supplier_invoice'));
+			$this->storeFlowDocument($flowId, $docType, $this->fetchFlowDataFromApi($flowId, $docType, $callType));
+		}
+
+		$manifest = $this->readFlowManifest($flowId);
+		if (empty($manifest['Metadata']['file'])) {
+			return false;
+		}
+		if (empty($toCollect['required'])) {
+			return true;
+		}
+		foreach ($toCollect['required'] as $docType) {
+			if (!empty($manifest[$docType]['file'])) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Record a flow listed by the access point in the reception journal, with its documents.
+	 *
+	 * Nothing here depends on the business data of the flow: it fails only on a technical problem, so
+	 * every flow listed is kept, whatever its processing gives later.
+	 *
+	 * @param	array<string,mixed>	$flow		Flow as the search of the access point lists it
+	 * @param	?string				$call_id	Call of the synchronization
+	 * @return	array{res:int,message:string}	res 1 when collected now, 0 when already in the journal, -1 on error
+	 */
+	public function collectFlow(array $flow, $call_id = null)
+	{
+		global $conf, $user;
+
+		$flowId = (string) ($flow['flowId'] ?? '');
+		if ($flowId === '') {
+			return array('res' => -1, 'message' => 'Flow listed without flowId');
+		}
+		// The identifier names the folder of the flow and is shown on every screen: an access point only
+		// gives letters, digits and separators, anything else is refused rather than stored
+		if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/', $flowId)) {
+			return array('res' => -1, 'message' => 'Flow listed with an invalid flowId: '.dol_trunc($flowId, 80));
+		}
+		$provider = $this->journalProviderName();
+
+		$existing = $this->fetchJournalRecord($flowId);
+		if ($existing === false) {
+			return array('res' => -1, 'message' => 'Failed to read the reception journal: '.$this->db->lasterror());
+		}
+		if ($existing !== null) {
+			$this->refreshCollectedFlow($existing, $flow);
+			return array('res' => 0, 'message' => 'Flow '.$flowId.' already collected');
+		}
+
+		// The metadata says what the flow is, and so which documents it needs.
+		$metadataAnswer = $this->fetchFlowDataFromApi($flowId, 'Metadata', '');
+		$metadata = array();
+		if ((int) $metadataAnswer['status_code'] == 200) {
+			$decoded = json_decode((string) (is_array($metadataAnswer['response']) ? json_encode($metadataAnswer['response']) : $metadataAnswer['response']), true);
+			$metadata = is_array($decoded) ? $decoded : array();
+		}
+
+		$document = new Document($this->db);
+		$document->date_creation = dol_now();
+		$document->fk_user_creat = $user->id;
+		$document->call_id = $call_id;
+		$document->flow_id = $flowId;
+		$document->tracking_idref = (string) ($metadata['trackingId'] ?? ($flow['trackingId'] ?? ''));
+		$document->flow_type = $this->resolveFlowType($flowId, $metadata['flowType'] ?? ($flow['flowType'] ?? null));
+		$document->flow_direction = $metadata['flowDirection'] ?? ($flow['flowDirection'] ?? null);
+		$document->flow_syntax = $metadata['flowSyntax'] ?? ($flow['flowSyntax'] ?? null);
+		$document->flow_profile = $metadata['flowProfile'] ?? ($flow['flowProfile'] ?? null);
+		$updatedAt = self::flowTimestamp($metadata['updatedAt'] ?? ($flow['updatedAt'] ?? ''));
+		$submittedAt = self::flowTimestamp($metadata['submittedAt'] ?? ($flow['submittedAt'] ?? ''));
+		$document->updatedat = $updatedAt;
+		$document->submittedat = ($submittedAt ?: ($updatedAt ?: dol_now()));
+		$document->provider = $provider ?: null;
+		$document->entity = $conf->entity;
+		$document->flow_uiid = $metadata['uuid'] ?? null;
+		$document->processing_status = Document::PROCESSING_DOCS_PENDING;
+		$document->nb_attempts = 0;
+
+		if ($document->create($user, 1) <= 0) {
+			// Another synchronization recorded it in the meantime: the unique key refused the second record.
+			if ($this->fetchJournalRecord($flowId)) {
+				return array('res' => 0, 'message' => 'Flow '.$flowId.' collected by another synchronization');
+			}
+			return array('res' => -1, 'message' => 'Failed to record flow '.$flowId.' in the reception journal: '.implode(', ', $document->errors).' '.$document->error);
+		}
+
+		if (!empty($metadata)) {
+			$this->storeFlowDocument($flowId, 'Metadata', $metadataAnswer);
+		}
+		$complete = $this->collectFlowDocuments($flowId, (string) $document->flow_type, (string) $document->flow_direction);
+		if ($complete) {
+			$this->setJournalStatus((int) $document->id, Document::PROCESSING_RECEIVED, null);
+		}
+
+		return array('res' => 1, 'message' => 'Flow '.$flowId.' collected'.($complete ? '' : ', its documents are not available yet'));
+	}
+
+	/**
+	 * Take into account, for a flow already collected and not processed yet, what the access point says now.
+	 *
+	 * A flow whose documents were missing is asked for them again. A flow updated on the access point
+	 * since it was collected gets its metadata again, so the processing reads the current one.
+	 *
+	 * @param	object				$record		Row of the reception journal
+	 * @param	array<string,mixed>	$flow		Flow as listed now, empty when it is not listed
+	 * @return	void
+	 */
+	protected function refreshCollectedFlow($record, array $flow)
+	{
+		$status = (string) $record->processing_status;
+		if (!in_array($status, array(Document::PROCESSING_DOCS_PENDING, Document::PROCESSING_RECEIVED, Document::PROCESSING_ERROR), true)) {
+			return;
+		}
+		$flowId = (string) $record->flow_id;
+
+		$listedUpdatedAt = self::flowTimestamp($flow['updatedAt'] ?? '');
+		if ($listedUpdatedAt && $listedUpdatedAt > (int) strtotime((string) $record->updatedat)) {
+			if ($this->storeFlowDocument($flowId, 'Metadata', $this->fetchFlowDataFromApi($flowId, 'Metadata', ''))) {
+				$sql = "UPDATE ".MAIN_DB_PREFIX."einvoicing_document SET updatedat = '".$this->db->idate($listedUpdatedAt)."'";	// Written as Document::create() writes it
+				$sql .= " WHERE rowid = ".((int) $record->rowid);
+				$this->db->query($sql);
+			}
+		}
+
+		if ($status == Document::PROCESSING_DOCS_PENDING && $this->collectFlowDocuments($flowId, (string) $record->flow_type, (string) $record->flow_direction)) {
+			$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_RECEIVED, null);
+		}
+	}
+
+	/**
+	 * Ask again for the documents of the flows collected without them.
+	 *
+	 * @return	int		Number of flows now complete
+	 */
+	protected function collectPendingFlowDocuments()
+	{
+		global $conf;
+
+		$this->removeOrphanStoredFlowFiles();
+
+		$sql = "SELECT rowid, flow_id, flow_type, flow_direction, updatedat, processing_status FROM ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " WHERE entity = ".((int) $conf->entity);
+		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
+		$sql .= " AND processing_status = '".$this->db->escape(Document::PROCESSING_DOCS_PENDING)."'";
+		$sql .= " ORDER BY updatedat ASC, rowid ASC";
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			return 0;
+		}
+		$records = array();
+		while ($obj = $this->db->fetch_object($resql)) {
+			$records[] = $obj;
+		}
+		$this->db->free($resql);
+
+		$nb = 0;
+		foreach ($records as $record) {
+			$this->refreshCollectedFlow($record, array());
+			$current = $this->fetchJournalRecord((string) $record->flow_id);
+			if ($current && $current->processing_status == Document::PROCESSING_RECEIVED) {
+				$nb++;
+			}
+		}
+
+		return $nb;
+	}
+
+	/**
+	 * Remove the documents stored for flows that are imported. A draft whose deletion failed after its
+	 * documents were copied back to its flow leaves them there (see Document::returnImportedFlowsOfDeletedDraft()).
+	 *
+	 * @return	int		Number of flows cleaned
+	 */
+	protected function removeOrphanStoredFlowFiles()
+	{
+		$base = dirname(Document::flowStorageDir($this->journalProviderName(), 'x'));
+		if (!is_dir($base)) {
+			return 0;
+		}
+		$nb = 0;
+		foreach (scandir($base) ?: array() as $flowId) {
+			if ($flowId === '.' || $flowId === '..' || !is_dir($base.'/'.$flowId)) {
+				continue;
+			}
+			$record = $this->fetchJournalRecord($flowId);
+			if ($record && $record->processing_status == Document::PROCESSING_IMPORTED) {
+				Document::deleteStoredFlowFiles($this->journalProviderName(), $flowId);
+				$nb++;
+			}
+		}
+
+		return $nb;
+	}
+
+	/**
+	 * Row of the reception journal for a flow of this access point and this entity.
+	 *
+	 * @param	string	$flowId		Flow identifier
+	 * @return	object|null|false	The row, null when the flow is not in the journal, false on error
+	 */
+	public function fetchJournalRecord($flowId)
+	{
+		global $conf;
+
+		$sql = "SELECT rowid, flow_id, flow_type, flow_direction, tracking_idref, updatedat, processing_status, nb_attempts, date_lastattempt";
+		$sql .= " FROM ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " WHERE flow_id = '".$this->db->escape($flowId)."'";
+		$sql .= " AND entity = ".((int) $conf->entity);
+		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
+		$sql .= " ORDER BY rowid ASC";
+		$sql .= $this->db->plimit(1);
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			return false;
+		}
+		$obj = $this->db->fetch_object($resql);
+		$this->db->free($resql);
+
+		return $obj ?: null;
+	}
+
+	/**
+	 * Set where a flow stands in the reception journal.
+	 *
+	 * @param	int		$rowid		Row of the journal
+	 * @param	string	$status		One of the Document::PROCESSING_* constants
+	 * @param	?string	$message	Message of the processing, null to clear it
+	 * @return	bool
+	 */
+	protected function setJournalStatus($rowid, $status, $message)
+	{
+		$sql = "UPDATE ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " SET processing_status = '".$this->db->escape($status)."'";
+		$sql .= ", processing_message = ".($message === null ? "NULL" : "'".$this->db->escape(dol_trunc(Document::journalMessage($message), 65000, 'right', 'UTF-8', 1))."'");
+		$sql .= " WHERE rowid = ".((int) $rowid);
+
+		return (bool) $this->db->query($sql);
+	}
+
+	/**
+	 * Take a collected flow for processing, unless another synchronization has just taken it.
+	 *
+	 * @param	object	$record		Row of the reception journal
+	 * @return	bool				True when this run may process the flow
+	 */
+	protected function claimCollectedFlow($record)
+	{
+		$sql = "UPDATE ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " SET processing_status = '".$this->db->escape(Document::PROCESSING_PROCESSING)."'";
+		$sql .= ", date_lastattempt = '".$this->db->idate(dol_now())."'";
+		$sql .= ", nb_attempts = ".$this->db->ifsql('nb_attempts IS NULL', '0', 'nb_attempts')." + 1";
+		$sql .= " WHERE rowid = ".((int) $record->rowid);
+		$sql .= " AND processing_status = '".$this->db->escape((string) $record->processing_status)."'";
+		if ($record->processing_status == Document::PROCESSING_PROCESSING) {
+			$sql .= " AND date_lastattempt < '".$this->db->idate(dol_now() - self::PROCESSING_STALE_MINUTES * 60)."'";
+		}
+		$resql = $this->db->query($sql);
+
+		return $resql && $this->db->affected_rows($resql) == 1;
+	}
+
+	/**
+	 * Collected flows waiting to be processed, in the order they have to be processed.
+	 *
+	 * @param	int		$onlyRowid	Only this row of the journal, which may then also wait for validation
+	 * @return	list<object>|false	Rows of the journal, false on error
+	 */
+	protected function fetchFlowsToProcess($onlyRowid = 0)
+	{
+		global $conf;
+
+		$statuses = array(Document::PROCESSING_RECEIVED, Document::PROCESSING_ERROR);
+		if ($onlyRowid > 0) {
+			$statuses[] = Document::PROCESSING_TO_VALIDATE;
+		}
+		$sql = "SELECT rowid, flow_id, flow_type, flow_direction, tracking_idref, updatedat, processing_status, nb_attempts, date_lastattempt";
+		$sql .= " FROM ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " WHERE entity = ".((int) $conf->entity);
+		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
+		if ($onlyRowid > 0) {
+			$sql .= " AND rowid = ".((int) $onlyRowid);
+		}
+		$sql .= " AND (processing_status IN ('".implode("', '", array_map(array($this->db, 'escape'), $statuses))."')";
+		$sql .= " OR (processing_status = '".$this->db->escape(Document::PROCESSING_PROCESSING)."' AND date_lastattempt < '".$this->db->idate(dol_now() - self::PROCESSING_STALE_MINUTES * 60)."'))";
+		$sql .= " ORDER BY updatedat ASC, rowid ASC";
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			return false;
+		}
+		$records = array();
+		while ($obj = $this->db->fetch_object($resql)) {
+			$records[] = $obj;
+		}
+		$this->db->free($resql);
+
+		// Same second: the invoice before the statuses about it, then the order they were collected in,
+		// which is the order of the access point to the microsecond.
+		usort($records, function ($a, $b) {
+			$cmp = strcmp((string) $a->updatedat, (string) $b->updatedat);
+			if ($cmp == 0) {
+				$cmp = self::flowTypeSortRank((string) $a->flow_type) - self::flowTypeSortRank((string) $b->flow_type);
+			}
+			if ($cmp == 0) {
+				$cmp = (int) $a->rowid - (int) $b->rowid;
+			}
+			return $cmp;
+		});
+
+		return $records;
+	}
+
+	/**
+	 * Write the record of a processed flow: onto its row of the reception journal when it has one,
+	 * as a new row otherwise. The documents stored for it are then removed, the import having attached
+	 * to the invoice the ones it keeps.
+	 *
+	 * @param	Document	$document	Record built by the processing of the flow
+	 * @return	int						Id of the row, < 0 on error
+	 */
+	protected function storeProcessedDocument(Document $document)
+	{
+		global $user;
+
+		$document->processing_status = Document::PROCESSING_IMPORTED;
+		$document->processing_message = null;
+
+		$existing = $this->fetchJournalRecord((string) $document->flow_id);
+		if ($existing) {
+			$record = new Document($this->db);
+			if ($record->fetch((int) $existing->rowid) <= 0) {
+				$document->errors = $record->errors;
+				return -1;
+			}
+			// What belongs to the row as a row is kept, everything said about the flow is taken.
+			$ownfields = array('rowid', 'entity', 'date_creation', 'tms', 'fk_user_creat', 'fk_user_modif', 'nb_attempts', 'date_lastattempt');
+			foreach (array_keys($record->fields) as $field) {
+				if (!in_array($field, $ownfields)) {
+					$record->$field = $document->$field;
+				}
+			}
+			$record->fk_user_modif = $user->id;
+			if ($record->update($user, 1) <= 0) {
+				$document->errors = $record->errors;
+				return -1;
+			}
+			$document->id = $record->id;
+			$result = (int) $record->id;
+		} else {
+			$result = $document->create($user);
+			if ($result <= 0) {
+				return -1;
+			}
+		}
+
+		Document::deleteStoredFlowFiles((string) $document->provider, (string) $document->flow_id);
+
+		return $result;
+	}
+
+	/**
+	 * Key of the vendor of a collected supplier invoice, read from its stored documents.
+	 *
+	 * @param	string	$flowId		Flow identifier
+	 * @return	string				Legal identifier, VAT number or name of the seller, empty when unknown
+	 */
+	protected function collectedFlowVendorKey($flowId)
+	{
+		$protocolManager = new ProtocolManager($this->db);
+		foreach (array('Converted', 'Original') as $docType) {
+			$stored = $this->readStoredFlowDocument($flowId, $docType);
+			if (empty($stored['response'])) {
+				continue;
+			}
+			$protocolName = $protocolManager->detectProtocolFromContent($stored['response']);
+			$protocol = $protocolName ? $protocolManager->getProtocol($protocolName) : null;
+			if (empty($protocol)) {
+				continue;
+			}
+			$reason = '';
+			$payload = $this->readableInvoicePayload($stored['response'], $protocol, $protocolManager, $reason);
+			if ($payload === null) {
+				continue;
+			}
+			try {
+				$header = $protocol->parseInvoiceHeader($payload);
+			} catch (Throwable $e) {
+				continue;
+			}
+			foreach (array('id:' => 'sellerLegalOrgId', 'vat:' => 'sellervatnumber', 'name:' => 'sellername') as $prefix => $key) {
+				$value = strtolower(trim((string) ($header[$key] ?? '')));
+				if ($value !== '') {
+					return $prefix.$value;
+				}
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * Timestamp of a date of the access point (ISO 8601, UTC).
+	 *
+	 * @param	mixed	$value	Date as the access point gives it
+	 * @return	int				Timestamp, 0 when absent or unreadable
+	 */
+	protected static function flowTimestamp($value)
+	{
+		if (!is_string($value) || $value === '') {
+			return 0;
+		}
+		try {
+			$dt = new DateTimeImmutable($value, new DateTimeZone('UTC'));
+		} catch (Exception $e) {
+			return 0;
+		}
+
+		return $dt->getTimestamp();
+	}
+
+	/**
+	 * Process the flows of the reception journal waiting for it, in order: the ones collected by this
+	 * run and the ones an earlier run could not finish.
+	 *
+	 * A business error stops the run, as it always did, and the flow stays in the journal in 'error'
+	 * to be processed again by the next run. With EINVOICING_RECEPTION_CONTINUE_ON_ERROR the run goes on
+	 * with the other flows instead, except the supplier invoices of the same vendor and the statuses of
+	 * supplier invoices, which wait: an invoice must not be imported before the one it follows (a final
+	 * invoice deducting a deposit), nor a status before its invoice.
+	 *
+	 * In reception mode 'validate', the received supplier invoices are not imported here: they wait for
+	 * a user in 'to_validate', and the statuses received about supplier invoices wait for their invoice.
+	 * The statuses about our own invoices are processed in both modes, there is nothing to validate.
+	 *
+	 * @param	?string		$call_id		Call of the synchronization
+	 * @param	int			$maxToProcess	Ceiling on the flows processed, 0 for none
+	 * @param	int			$onlyRowid		Process only this row of the journal, asked by a user: it is imported whatever the reception mode
+	 * @return	array{index:int,error:int,failed:int,synced:int,processed:int,postponed:int,queued:int,waiting:int,tovalidate:int,actions:array<string,array<string,mixed>>,messages:string[],errors:string[],lastFlowId:string}
+	 */
+	protected function processCollectedFlows($call_id, $maxToProcess = 0, $onlyRowid = 0)
+	{
+		global $db, $langs, $user, $form;
+
+		if (!is_object($form)) {
+			require_once DOL_DOCUMENT_ROOT . '/core/class/html.form.class.php';	// @phpstan-ignore requireOnce.fileNotFound (PHPStan takes DOL_DOCUMENT_ROOT from install/inc.php of the core, where it is '..')
+			$form = new Form($db);
+		}
+		dol_include_once('/einvoicing/class/einvoicingsyncpending.class.php');
+
+		$out = array('index' => 0, 'error' => 0, 'failed' => 0, 'synced' => 0, 'processed' => 0, 'postponed' => 0, 'queued' => 0, 'waiting' => 0, 'tovalidate' => 0, 'actions' => array(), 'messages' => array(), 'errors' => array(), 'lastFlowId' => '');
+		$actions = array();
+		$results_messages = array();
+		$error_messages = array();
+		$providershort = $this->journalProviderName();
+		$syncPending = new EInvoicingSyncPending($db);
+		$continueOnError = getDolGlobalInt('EINVOICING_RECEPTION_CONTINUE_ON_ERROR');
+		$blockedVendors = array();		// Vendors with a supplier invoice that failed in this run, by key
+		$supplierFlowFailed = false;	// A supplier invoice failed in this run, whatever its vendor
+		$waitsForValidation = ($onlyRowid <= 0 && $this->receptionWaitsForValidation());
+
+		$records = $this->fetchFlowsToProcess($onlyRowid);
+		if ($records === false) {
+			$errormessage = "Failed to read the reception journal. " . $db->lasterror();
+			$out['messages'][] = $errormessage;
+			$out['errors'][] = $errormessage;
+			$out['error'] = 1;
+			return $out;
+		}
+
+		$i = 0;
+		foreach ($records as $record) {
+			$i++;
+			$flow = array(
+				'flowId' => (string) $record->flow_id,
+				'flowType' => (string) $record->flow_type,
+				'flowDirection' => (string) $record->flow_direction,
+				'trackingId' => (string) $record->tracking_idref,
+				'updatedAt' => $record->updatedat ? dol_print_date(strtotime((string) $record->updatedat), '%Y-%m-%dT%H:%M:%S.000Z', 'gmt') : '',
+			);
+			$isSupplierInvoice = ($flow['flowType'] == 'SupplierInvoice' && $flow['flowDirection'] == 'In');
+
+			// Reception mode 'validate': a received supplier invoice waits for a user. One that failed when a
+			// user imported it stays in error with its message, it is not imported again behind their back.
+			if ($waitsForValidation && $isSupplierInvoice) {
+				if ($record->processing_status != Document::PROCESSING_ERROR) {
+					$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_TO_VALIDATE, null);
+					$out['tovalidate']++;
+				}
+				continue;
+			}
+			if ($waitsForValidation && $flow['flowType'] == 'SupplierInvoiceLC' && $flow['flowDirection'] == 'In' && $this->incomingStatusWaitsForItsInvoice($record)) {
+				$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag($flow['flowId']) . " left for the next run: its invoice is not imported yet</span>";
+				$this->setJournalStatus((int) $record->rowid, (string) $record->processing_status, $langs->transnoentitiesnoconv('EInvoiceStatusWaitsForItsInvoice'));
+				$out['waiting']++;
+				continue;
+			}
+
+			// After a failure, what may depend on the flow that failed waits for the next run.
+			if ($continueOnError && $supplierFlowFailed) {
+				$wait = false;
+				if ($isSupplierInvoice) {
+					$vendorKey = $this->collectedFlowVendorKey($flow['flowId']);
+					$wait = ($vendorKey === '' || isset($blockedVendors[$vendorKey]) || isset($blockedVendors['']));
+				} elseif ($flow['flowType'] == 'SupplierInvoiceLC' && $flow['flowDirection'] == 'In') {
+					$wait = true;
+				}
+				if ($wait) {
+					$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag($flow['flowId']) . " left for the next run: an earlier flow it may depend on failed</span>";
+					$out['waiting']++;
+					continue;
+				}
+			}
+
+			if (!$this->claimCollectedFlow($record)) {
+				dol_syslog(__METHOD__ . " #" . $i . " Flow " . $flow['flowId'] . " taken by another synchronization, skipped.", LOG_DEBUG, 0, "_einvoicing");
+				continue;
+			}
+			$out['lastFlowId'] = $flow['flowId'];
+			$out['index'] = $i;
+
+			$rescode = '';
+			$failed = false;
+			$failureMessage = '';
+			try {
+				dol_syslog(__METHOD__ . " #" . $i . " Process flow " . $flow['flowId'], LOG_DEBUG, 0, "_einvoicing");
+
+				$res = $this->syncFlow($flow['flowId'], $call_id);
+
+				if ($res['res'] < 0) {
+					$failureMessage = (string) $res['message'];
+
+					if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && !empty($res['postponeflow'])) {
+						// This flow could not be read, it stays in the journal and the next synchronization
+						// tries it again, so no invoice is lost. Report it with the action to do and carry on,
+						// instead of stalling the run - and every flow behind it - on a problem that has to be
+						// fixed on the access point side anyway.
+						$postponeCode = (string) ($res['actioncode'] ?? 'POSTPONED');
+						$actions[$postponeCode] = array(
+							'actionurl' => ($res['actionurl'] ?? ''),
+							'actioncode' => $postponeCode,
+							'action' => ($res['action'] ?? ''),
+							// A postponed flow says itself what happened when it can: only the caller knows
+							// whether the document was unreadable or referenced an invoice that is missing.
+							'businessmessage' => (empty($res['businessmessage']) ? $langs->transnoentitiesnoconv("CantReadTheDocumentOfTheImportedInvoice", dol_escape_htmltag((string) $flow['flowId'])) : $res['businessmessage'])
+								. $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help')
+						);
+
+						dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " postponed: " . $res['message'], LOG_WARNING, 0, "_einvoicing");
+						$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . einvoicingSafeMessageHtml((string) $res['message']);
+
+						$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_ERROR, $failureMessage);
+						$out['postponed']++;
+						continue;
+					}
+
+					if (isset($res['action']) && $res['action'] != '') {	// Save the business errors if it is
+						$rescode = $res['actioncode'] ?? '0';
+						// Set the result code and label into array $actions.
+						$actions[$rescode] = array(
+							'actionurl' => ($res['actionurl'] ?? ''),
+							'actioncode' => ($res['actioncode'] ?? '0'),
+							'action' => $res['action'],
+							'actiondata' => $res['actiondata'] ?? array()
+						);
+						// Some error return directly the business action to do.
+						if (!empty($res['businessmessage'])) {
+							$actions[$rescode]['businessmessage'] = $res['businessmessage'] . $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+						}
+
+						// Complete the $actions array with the Business error message for common known cases.
+						if ($rescode == 'THIRDPARTY_NOT_FOUND') {
+							$infostring = '';
+							foreach ($res['actiondata'] ?? [] as $datakey => $dataval) {
+								if ($datakey && $dataval && in_array($datakey, array('name', 'email', 'vatnumber', 'idprof1'))) {
+									$transdatakey = ucfirst($datakey);
+									if ($transdatakey == 'Vatnumber') {
+										$transdatakey = 'VATIntraShort';
+									}
+									if ($transdatakey == 'Idprof1') {
+										$transdatakey = 'ProfId1';
+									}
+									$infostring .= ($infostring ? ', ' : '');
+									$infostring .= $langs->transnoentitiesnoconv($transdatakey);
+									$infostring .= ': '.dol_escape_htmltag((string) $dataval);
+								}
+							}
+							$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("CantFindThirdpartyFromTheImportedInvoice", $infostring);
+							// Add technical message in tooltip on the picto
+							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+						}
+						if ($rescode == 'THIRDPARTY_DUPLICATE_VAT') {
+							$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("SuppliersWithDuplicateVATCode", dol_escape_htmltag((string) ($res['actiondata']['vatnumber'] ?? '')));
+							// Add technical message in tooltip on the picto
+							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+						}
+						if ($rescode == 'THIRDPARTY_DUPLICATE_SUPPLIER_CODE') {
+							$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("SuppliersWithDuplicateCode", dol_escape_htmltag((string) ($res['actiondata']['suppliercode'] ?? '')));
+							// Add technical message in tooltip on the picto
+							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+						}
+						if ($rescode == 'PRODUCT_NOT_FOUND') {
+							$langs->load("products");
+							$infostring = '';
+							if (!empty($res['actiondata']['socid'])) {
+								$socid = $res['actiondata']['socid'];
+								$tmpthirdparty = new Societe($db);
+								$tmpthirdparty->fetch($socid);
+								$infostring .= $langs->transnoentitiesnoconv("Supplier") . ': ' . dol_escape_htmltag((string) $tmpthirdparty->name);
+							}
+							foreach ($res['actiondata'] ?? [] as $datakey => $dataval) {
+								if ($datakey && $dataval && in_array($datakey, array('supplierref', 'label'))) {
+									$transdatakey = ucfirst($datakey);
+									if ($transdatakey == 'Supplierref') {
+										$transdatakey = 'SupplierRef';
+									}
+									if ($transdatakey == 'Label') {
+										$transdatakey = 'ProductLabel';
+									}
+									$infostring .= ($infostring ? ', ' : '');
+									$infostring .= $langs->transnoentitiesnoconv($transdatakey);
+									$infostring .= ': '.dol_escape_htmltag((string) $dataval);
+								}
+							}
+							$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("CantFindProductFromTheImportedInvoice", $infostring);
+							// Add technical message in tooltip on the picto
+							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+						}
+						if (!empty($actions[$rescode]['businessmessage'])) {
+							// Kept without the technical message of its help picto, which the log already holds
+							$technicalPicto = $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+							$failureMessage = str_replace($technicalPicto, '', $actions[$rescode]['businessmessage']);
+						}
+					}
+
+					// The skip-and-continue queue is an opt-in alternative, enabled only by the hidden option
+					// EINVOICING_ENABLE_MANUAL_ACTION_QUEUE: the flow is recorded in a persistent manual-action
+					// queue and the batch carries on, the same way the postponed flows above do.
+					if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE')
+						&& in_array($rescode, array('THIRDPARTY_NOT_FOUND', 'PRODUCT_NOT_FOUND', 'DEFAULT_ROUTING_MIXED_UNSET', 'SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT'))) {
+						// Normalize the manual actions the protocol computed (create / associate an existing product / set a default one...) into a compact list the queue renders as icons.
+						$manualactions = array();
+						if (!empty($res['allactiondata']) && is_array($res['allactiondata'])) {
+							foreach ($res['allactiondata'] as $akey => $adata) {
+								if (!empty($adata['url'])) {
+									$manualactions[] = array('key' => $akey, 'url' => $adata['url'], 'label' => ($adata['label'] ?? ''));
+								}
+							}
+						} elseif (!empty($res['actionurl'])) {
+							$manualactions[] = array('key' => ($rescode == 'THIRDPARTY_NOT_FOUND' ? 'createthirdparty' : 'create'), 'url' => $res['actionurl'], 'label' => '');
+						}
+						$syncPending->queueFromFlow($flow, $providershort, $rescode, ($res['message'] ?? ''), $manualactions, $user, ($res['action'] ?? ''), ($res['actiondata'] ?? array()));
+						dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " queued for manual action (" . $rescode . "), synchronization continues.", LOG_WARNING, 0, "_einvoicing");
+						$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " queued for manual action (" . $rescode . "): " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
+						$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_ERROR, $failureMessage);
+						$out['queued']++;
+						continue;
+					}
+
+					dol_syslog(__METHOD__ . " Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], LOG_DEBUG, 0, "_einvoicing");
+					$errormessage = "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']);
+					$results_messages[] = $errormessage;
+					$error_messages[] = $errormessage;
+					$failed = true;
+				}
+
+				// If res == 0, the flow is stored but not attached to an object: it is still a new flow, so count it as synced
+				if ($res['res'] == 0) {
+					$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " skipped: " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
+					$out['synced']++;
+				}
+				if ($res['res'] > 0) {
+					$out['synced']++;
+				}
+				if ($res['res'] >= 0) {
+					$out['processed']++;
+					// The processing wrote the record of the flow. Said here too, for a provider whose
+					// processing does not write onto the journal yet.
+					$current = $this->fetchJournalRecord($flow['flowId']);
+					if ($current && $current->processing_status == Document::PROCESSING_PROCESSING) {
+						$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_IMPORTED, null);
+					}
+				}
+
+				// A flow that finally synchronized (or now already exists) leaves the manual-action queue.
+				// When an incoming flow created a supplier invoice, keep the link to it for traceability.
+				// 'res' is a status, not an id: the invoice is the one booked on the flow's document.
+				if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE') && $res['res'] >= 0) {
+					$resolvedElementId = (($flow['flowDirection'] === 'In') ? $this->findSupplierInvoiceByFlowId((string) $flow['flowId']) : 0);
+					$syncPending->resolveByFlowId($flow['flowId'], $providershort, $user, ($resolvedElementId > 0 ? 'invoice_supplier' : ''), $resolvedElementId);
+				}
+			} catch (Exception $e) {
+				$failureMessage = $e->getMessage();
+				$errormessage = "Exception occurred while synchronizing flow " . dol_escape_htmltag($flow['flowId']) . ": " . dol_escape_htmltag($e->getMessage());
+				$results_messages[] = $errormessage;
+				$error_messages[] = $errormessage;
+				$failed = true;
+			}
+
+			if ($failed) {
+				// The flow stays in the journal, the next run processes it again.
+				$this->setJournalStatus((int) $record->rowid, Document::PROCESSING_ERROR, $failureMessage);
+
+				if ($continueOnError) {
+					if ($isSupplierInvoice) {
+						$supplierFlowFailed = true;
+						$blockedVendors[$this->collectedFlowVendorKey($flow['flowId'])] = 1;
+					}
+					$out['failed']++;
+				} else {
+					$out['error']++;
+					if (in_array($rescode, array(
+						'THIRDPARTY_NOT_FOUND',
+						'PRODUCT_NOT_FOUND',
+						'DEFAULT_ROUTING_MIXED_UNSET',
+						'THIRDPARTY_DUPLICATE_VAT',
+						'THIRDPARTY_DUPLICATE_SUPPLIER_CODE'
+					))) {
+						$results_messages[] = "Aborting synchronization due to a business error. There is a manual action to do.";
+					} else {
+						$results_messages[] = "Aborting synchronization due to errors.";
+					}
+					break;
+				}
+			}
+
+			if ($maxToProcess > 0 && $out['processed'] >= $maxToProcess) {
+				break;
+			}
+		}
+
+		$out['actions'] = $actions;
+		$out['messages'] = $results_messages;
+		$out['errors'] = $error_messages;
+
+		return $out;
+	}
+
+	/**
+	 * Import now one flow of the reception journal, at the request of a user: a supplier invoice waiting
+	 * for validation, or a flow whose processing failed.
+	 *
+	 * @param	int		$rowid		Row of the journal
+	 * @return	array{res:int,message:string,elementId:int,actions:array<string,array<string,mixed>>,messages:string[]}	res 1 imported, 0 not waiting for processing (already imported, taken by a synchronization), -1 failed
+	 */
+	public function processJournalFlow($rowid)
+	{
+		global $langs;
+
+		$langs->load('einvoicing@einvoicing');
+
+		$out = $this->processCollectedFlows(null, 0, (int) $rowid);
+		$result = array('res' => 1, 'message' => '', 'elementId' => 0, 'actions' => $out['actions'], 'messages' => $out['messages']);
+		if ($out['lastFlowId'] === '') {
+			$result['res'] = 0;
+			$result['message'] = $langs->trans('EInvoiceFlowNotWaitingForProcessing');
+		} else {
+			$sql = "SELECT processing_status, processing_message, fk_element_id FROM ".MAIN_DB_PREFIX."einvoicing_document WHERE rowid = ".((int) $rowid);
+			$resql = $this->db->query($sql);
+			$obj = $resql ? $this->db->fetch_object($resql) : null;
+			if ($out['error'] > 0 || $out['postponed'] > 0 || $out['queued'] > 0 || !$obj || $obj->processing_status != Document::PROCESSING_IMPORTED) {
+				$result['res'] = -1;
+				$result['message'] = ($obj && (string) $obj->processing_message !== '') ? (string) $obj->processing_message : implode(' ', $out['errors']);
+			} else {
+				$result['elementId'] = (int) $obj->fk_element_id;
+			}
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Whether a status received about a supplier invoice has to wait for its invoice: the invoice is not
+	 * in Dolibarr yet, and a received supplier invoice still waits in the journal, maybe that one.
+	 * Processed now, the status would be recorded without its invoice, for good.
+	 *
+	 * @param	object	$record		Row of the journal of the status
+	 * @return	bool
+	 */
+	protected function incomingStatusWaitsForItsInvoice($record)
+	{
+		global $conf;
+
+		$sql = "SELECT COUNT(rowid) as nb FROM ".MAIN_DB_PREFIX."einvoicing_document";
+		$sql .= " WHERE entity = ".((int) $conf->entity);
+		$sql .= " AND provider = '".$this->db->escape($this->journalProviderName())."'";
+		$sql .= " AND flow_type = 'SupplierInvoice' AND flow_direction = 'In'";
+		$sql .= " AND processing_status IN ('".implode("', '", array_map(array($this->db, 'escape'), array(Document::PROCESSING_DOCS_PENDING, Document::PROCESSING_RECEIVED, Document::PROCESSING_TO_VALIDATE, Document::PROCESSING_PROCESSING, Document::PROCESSING_ERROR)))."')";
+		$resql = $this->db->query($sql);
+		$obj = $resql ? $this->db->fetch_object($resql) : null;
+		if (!$obj || (int) $obj->nb == 0) {
+			return false;
+		}
+
+		// Same lookups as the processing of the status: the flow of the invoice, then its vendor reference.
+		if ((string) $record->tracking_idref !== '' && $this->findSupplierInvoiceByFlowId((string) $record->tracking_idref) > 0) {
+			return false;
+		}
+		dol_include_once('einvoicing/class/utils/CdarHandler.class.php');
+		foreach (array('Original', 'Converted') as $docType) {
+			$stored = $this->readStoredFlowDocument((string) $record->flow_id, $docType);
+			if (empty($stored['response'])) {
+				continue;
+			}
+			try {
+				$cdarHandler = new CdarHandler($this->db);
+				$cdar = $cdarHandler->readFromString((string) $stored['response']);
+			} catch (Exception $e) {
+				continue;
+			}
+			$refDoc = $cdar['AcknowledgementDocument']['ReferenceReferencedDocument'] ?? array();
+			$vendorReference = (string) ($refDoc['IssuerAssignedID'] ?? '');
+			if ($vendorReference === '') {
+				return false;	// Nothing to attach it to, waiting would change nothing
+			}
+
+			return $this->findSupplierInvoiceByVendorReference($vendorReference, (string) ($refDoc['IssuerTradeParty']['GlobalID'] ?? '')) <= 0;
+		}
+
+		return false;
 	}
 
 	/**
