@@ -774,8 +774,17 @@ trait CommonProtocol
 		// update and creation steps below all populate the matching idprof field (e.g. idprof1).
 		$this->_mergeSellerLegalOrgIntoGlobalIds($sellerInfo);
 
-		// Steps 1 and 2: find the thirdparty on its structured identifiers (global IDs, then VAT number)
-		$found = $this->findThirdpartyFromEInvoiceSeller($sellerInfo);
+		// Steps 1 and 2: find the thirdparty on its structured identifiers (global IDs, then VAT number).
+		// A vendor chosen by a user for this invoice, on the screen of the received invoice, comes first:
+		// it is how a document carrying no identifier is attached.
+		require_once __DIR__ . '/../document.class.php';
+		$found = array('res' => 0, 'message' => '', 'candidates' => array());
+		$chosenSocid = (int) (Document::readFlowChoicesOfFlow($db, (string) $flowId)['socid'] ?? 0);
+		if ($chosenSocid > 0 && $thirdparty->fetch($chosenSocid) > 0) {
+			$found = array('res' => $chosenSocid, 'message' => 'Thirdparty chosen by a user for this invoice', 'candidates' => array());
+		} else {
+			$found = $this->findThirdpartyFromEInvoiceSeller($sellerInfo);
+		}
 		if ($found['res'] > 0) {
 			$thirdpartyId = $found['res'];
 			$matchedByStructuredIdentifier = true;
@@ -1699,7 +1708,7 @@ trait CommonProtocol
 	 *
 	 * @param array $lineData Array containing invoice line data extracted from XML
 	 * @param string $flowId Flow identifier source of the product. Used for logging purposes.
-	 * @return array{res:int, message:string, actioncode:string|null, action:string|null, actionurl:string|null, actiondata:array<string,mixed>, allactiondata:array<string,array<string,mixed>>}   Returns array with 'res' (ID of the found or created product, -1 on error) with a 'message' and an optional 'action'.
+	 * @return array{res:int, message:string, matchtype?:string, actioncode?:string|null, action?:string|null, actionurl?:string|null, actiondata?:array<string,mixed>, allactiondata?:array<string,array<string,mixed>>}   Returns array with 'res' (ID of the found or created product, -1 on error) with a 'message', how it was found ('matchtype', 'chosen' for a product a user chose for this line) and an optional 'action'.
 	 */
 	private function _findOrCreateProductFromEinvoiceLine($lineData, $flowId = '')
 	{
@@ -1721,6 +1730,17 @@ trait CommonProtocol
 		global $db, $user, $langs;
 
 		$einvoicing = new EInvoicing($db);
+
+		// The product a user chose for this line on the screen of the received invoice comes first
+		require_once __DIR__ . '/../document.class.php';
+		$chosenProductId = (int) (Document::readFlowChoicesOfFlow($db, (string) $flowId)['lines'][Document::flowLineKey($lineData)] ?? 0);
+		if ($chosenProductId > 0) {
+			require_once DOL_DOCUMENT_ROOT . '/product/class/product.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+			$chosenProduct = new Product($db);
+			if ($chosenProduct->fetch($chosenProductId) > 0) {
+				return array('res' => $chosenProductId, 'message' => 'Product chosen by a user for this line', 'matchtype' => 'chosen');
+			}
+		}
 
 		// Steps 1 to 4: try to find an existing product. A negative answer is an error the user has to solve.
 		$resFind = $this->findProductFromEinvoiceLine($lineData);
@@ -1745,7 +1765,8 @@ trait CommonProtocol
 			$product->label 	= !empty($lineData['prodname'])
 				? trim(dol_substr($lineData['prodname'], 0, 255))
 				: 'Imported product from supplier invoice (Ref: ' . $lineData['parentDocumentNo'] . ')';
-			$product->description = trim($lineData['proddesc'] ?? '');
+			// Written by the vendor: kept as text, the product card prints a description that looks like HTML as is
+			$product->description = dol_nl2br(dol_escape_htmltag(trim((string) ($lineData['proddesc'] ?? '')), 0, 1));
 			$product->tva_tx 	= (float) ($lineData['rateApplicablePercent'] ?? 0);
 			$product->status 	= 0; // Status not to sell
 			$product->status_buy = 1; // Status to buy

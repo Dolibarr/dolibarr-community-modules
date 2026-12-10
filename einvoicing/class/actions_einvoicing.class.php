@@ -552,11 +552,9 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 				// A button that quietly disappears looks like a bug. Say why the credit note of a refused
 				// invoice cannot be accepted, and name the invoice it credits (issue #594).
 				dol_include_once('einvoicing/class/utils/SupplierInvoiceHelper.class.php');
-				$refusedSourceId = SupplierInvoiceHelper::refusedSourceOfCreditNote((int) $object->id);
-				if ($refusedSourceId > 0) {
-					$sourceInvoice = new FactureFournisseur($db);
-					$sourceRef = ($sourceInvoice->fetch($refusedSourceId) > 0) ? ($sourceInvoice->ref_supplier ?: $sourceInvoice->ref) : (string) $refusedSourceId;
-					print '<div class="info">' . $langs->trans('EInvoiceCreditNoteOfRefusedInvoice', $sourceRef) . '</div>';
+				$sourceRef = SupplierInvoiceHelper::refusedSourceRefOfCreditNote((int) $object->id);
+				if ($sourceRef !== '') {
+					print '<div class="info">' . $langs->transnoentitiesnoconv('EInvoiceCreditNoteOfRefusedInvoice', dol_escape_htmltag($sourceRef)) . '</div>';
 				}
 
 				// Accepting a received invoice validates it, so on a draft those statuses also need the right
@@ -982,11 +980,9 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 				// If parent invoice was refused, we must block the Approval because we need to refuse the credit note also.
 				if (in_array($pdpstatuscode, EInvoicing::STATUSES_ACCEPTING_A_DOCUMENT, true)) {
 					dol_include_once('einvoicing/class/utils/SupplierInvoiceHelper.class.php');
-					$refusedSourceId = SupplierInvoiceHelper::refusedSourceOfCreditNote((int) $object->id);
-					if ($refusedSourceId > 0) {
-						$sourceInvoice = new FactureFournisseur($db);
-						$sourceRef = ($sourceInvoice->fetch($refusedSourceId) > 0) ? ($sourceInvoice->ref_supplier ?: $sourceInvoice->ref) : (string) $refusedSourceId;
-						$message = $langs->trans('EInvoiceCannotAcceptCreditNoteOfRefusedInvoice', $sourceRef);
+					$sourceRef = SupplierInvoiceHelper::refusedSourceRefOfCreditNote((int) $object->id);
+					if ($sourceRef !== '') {
+						$message = $langs->transnoentitiesnoconv('EInvoiceCannotAcceptCreditNoteOfRefusedInvoice', dol_escape_htmltag($sourceRef));
 						dol_syslog(__METHOD__ . ' ' . strip_tags($message), LOG_WARNING, 0, '_einvoicing');
 						setEventMessages($message, array(), 'errors');
 						$this->errors[] = $message;
