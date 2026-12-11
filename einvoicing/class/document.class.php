@@ -1529,12 +1529,25 @@ class Document extends CommonObject
 	 */
 	public function cronSyncFlows()
 	{
-		global $langs;
+		global $conf, $langs;
 
 		$error = 0;
 		$this->output = '';
 
 		dol_syslog(__METHOD__." start", LOG_INFO);
+
+		// A slave entity using the master setup does not import: flows are retrieved by the master entity only,
+		// as document_list.php already enforces for the manual sync. The job exists in every entity where the
+		// module is enabled, so on a slave it ends as a success that did nothing instead of syncing with the
+		// master token into the slave entity.
+		$masterentity = getDolGlobalInt("EINVOICING_MULTICOMPANY_USE_MASTER_SETUP");
+		if ($masterentity && $conf->entity != $masterentity) {
+			$langs->load('einvoicing@einvoicing');
+			$this->output = $langs->trans("EInvoicingImportManagedByMasterSetup", $masterentity);
+
+			dol_syslog(__METHOD__." skipped, entity is a slave of entity ".$masterentity, LOG_INFO);
+			return 0;
+		}
 
 		// Run from the scheduler, nothing has loaded the provider classes yet: the cron runner only
 		// includes this class file. Without this the job dies on "Class PDPProviderManager not found",
