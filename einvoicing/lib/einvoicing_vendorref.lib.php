@@ -109,6 +109,7 @@ function einvoicingRemapVendorRef($db, $user, $rowid, $newprodid, $newref, &$err
 		$newpfp->product_fourn_price_id = $rowid;
 	}
 
+	$currencyargs = einvoicingBuyPriceCurrencyArgs((float) $oldpfp->fourn_price, $oldpfp);
 	$result = $newpfp->update_buyprice(
 		$oldpfp->fourn_qty,
 		(float) $oldpfp->fourn_price,
@@ -126,10 +127,10 @@ function einvoicingRemapVendorRef($db, $user, $rowid, $newprodid, $newref, &$err
 		(string) $oldpfp->supplier_reputation,
 		array(),
 		(string) $oldpfp->default_vat_code,
-		0,
-		'HT',
-		1,
-		'',
+		$currencyargs[0],
+		$currencyargs[1],
+		$currencyargs[2],
+		$currencyargs[3],
 		(string) $oldpfp->desc_supplier
 	);
 
@@ -142,4 +143,36 @@ function einvoicingRemapVendorRef($db, $user, $rowid, $newprodid, $newref, &$err
 	$db->commit();
 
 	return (int) $result;
+}
+
+/**
+ * Arguments in currency of ProductFournisseur::update_buyprice() for a buying price given in the main currency.
+ *
+ * With the module Multicurrency enabled, update_buyprice() computes the price from its arguments in
+ * currency (price in currency / rate) and ignores the one it is given: left to their default, the buying
+ * price is written as 0. A buying price that has a currency keeps it, with its rate; any other is in the
+ * main currency, rate 1.
+ *
+ * @param	float					$buyprice	Price for the quantity, without tax, in the main currency
+ * @param	?ProductFournisseur		$current	Buying price being rewritten, null for a new one
+ * @return	array{0:float,1:string,2:float,3:string}	Price in currency, its base ('HT'), rate, currency code
+ */
+function einvoicingBuyPriceCurrencyArgs($buyprice, $current = null)
+{
+	global $conf;
+
+	if (!isModEnabled('multicurrency')) {
+		return array(0.0, 'HT', 1.0, '');
+	}
+	// update_buyprice() needs it and does not load it
+	require_once DOL_DOCUMENT_ROOT.'/multicurrency/class/multicurrency.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+
+	$code = ($current !== null ? (string) $current->fourn_multicurrency_code : '');
+	$rate = ($current !== null ? (float) $current->fourn_multicurrency_tx : 0.0);
+	if ($code === '' || $rate <= 0) {
+		$code = (string) $conf->currency;
+		$rate = 1.0;
+	}
+
+	return array((float) price2num((float) $buyprice * $rate, 'MU'), 'HT', $rate, $code);
 }
