@@ -114,11 +114,11 @@ class Stancer extends CommonObject
 			if ($res) {
 				$lastrun = $job->datelastresult;
 				if (empty($lastrun)) {
-					$lastrun = $job->datelastrun - (24*3600);
+					$lastrun = $job->datelastrun - (24 * 3600);
 				}
 				if (!empty($lastrun)) {
 					//lastrun -6 day (time to stancer to make job)
-					$lastrun -= (6*24*3600);
+					$lastrun -= (6 * 24 * 3600);
 				}
 			}
 
@@ -526,7 +526,7 @@ class Stancer extends CommonObject
 						if (stancerCheckIfPaymentInProgress($invoice) && $isautomatic) {
 							//erreur do not try to make payment
 							dol_syslog("stancer processInvoicesForPaymentMode * Process invoice objid=".$obj->rowid."id=".$invoice->id." CheckIfPaymentInProgress return true and we are in automatic mode then add that invoice to error list");
-							$invoiceprocessedko[$facid]=$invoice->ref;
+							$invoiceprocessedko[$facid] = $invoice->ref;
 						} else {
 							if ($mode == "ban") {
 								$result = stancerSEPAstartPay($invoice, false, $obj->companypaymentmodeid);
@@ -539,19 +539,19 @@ class Stancer extends CommonObject
 
 							if ($result == 0) {	// No error
 								dol_syslog("stancer processInvoicesForPaymentMode * Process invoice id=".$invoice->id." return success, add to ok array");
-								$invoiceprocessedok[$facid]=$invoice->ref;
+								$invoiceprocessedok[$facid] = $invoice->ref;
 							} elseif ($result == 2) {
 								dol_syslog("stancer processInvoicesForPaymentMode * Process invoice id=".$invoice->id." return delay due to SEPA payment mode, add to info array");
-								$invoiceprocessedwaitingduedate[$facid]=$invoice->ref;
+								$invoiceprocessedwaitingduedate[$facid] = $invoice->ref;
 							} else {
 								dol_syslog("stancer processInvoicesForPaymentMode * Process invoice id=".$invoice->id." return error, add to KO array");
-								$invoiceprocessedko[$facid]=$invoice->ref;
+								$invoiceprocessedko[$facid] = $invoice->ref;
 							}
 						}
 					}
 
 					$this->db->commit();
-					$invoiceprocessed[$facid]=$invoice->ref;
+					$invoiceprocessed[$facid] = $invoice->ref;
 				}
 
 				$i++;
@@ -1309,10 +1309,10 @@ class Stancer extends CommonObject
 		$evt->elementtype = $object->element;
 
 		$evt->ref_ext = $object->ref;
-		$evt->userassigned = $user->id;
 		$evt->fulldayevent = 0;
 		$evt->transparency = 1;
 		$evt->socpeopleassigned = array();
+		// userassigned is array<int,array{id:int,transparency:int}>: no user is assigned to this event
 		$evt->userassigned = array();
 
 		$evt->create($user, 1);
