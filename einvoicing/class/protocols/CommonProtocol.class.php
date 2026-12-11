@@ -603,6 +603,9 @@ trait CommonProtocol
 	 * vendor of a flow (see einvoicing/product_mapping.php) answers it the way the import does and
 	 * not with a lookup of its own that would drift from it.
 	 *
+	 * A vendor whose invoices carry no SIREN nor VAT number is found by its electronic address (BT-34),
+	 * when a user chose it once for that address (see EInvoicingMatch).
+	 *
 	 * A name is not an identity (BT-27 and BT-28 are descriptive), so it is not a criteria here: the
 	 * fuzzy match on it stays step 3 of the import, behind its hidden option.
 	 *
@@ -716,6 +719,16 @@ trait CommonProtocol
 			}
 		}
 
+		// Last: the vendor a user attached an invoice carrying no SIREN nor VAT number to, remembered on
+		// its electronic address (BT-34). Only such an invoice remembers it, see ReceivedInvoiceFlow::setVendor().
+		require_once __DIR__ . '/../utils/EInvoicingMatch.class.php';
+		$addressKey = EInvoicingMatch::addressKey((string) ($sellerInfo['sellerCommunicationUri'] ?? ''), (string) ($sellerInfo['sellerCommunicationUriScheme'] ?? ''));
+		$socid = EInvoicingMatch::find($db, EInvoicingMatch::OBJECT_THIRDPARTY, 0, EInvoicingMatch::TYPE_ADDRESS, $addressKey);
+		if ($socid > 0) {
+			dol_syslog(__METHOD__ . ' Found thirdparty by the electronic address remembered for it: ' . $socid);
+			return array('res' => $socid, 'message' => 'Thirdparty found by the electronic address remembered for it', 'candidates' => array());
+		}
+
 		return array('res' => 0, 'message' => 'No thirdparty found for the identifiers of the seller', 'candidates' => array());
 	}
 
@@ -774,8 +787,17 @@ trait CommonProtocol
 		// update and creation steps below all populate the matching idprof field (e.g. idprof1).
 		$this->_mergeSellerLegalOrgIntoGlobalIds($sellerInfo);
 
-		// Steps 1 and 2: find the thirdparty on its structured identifiers (global IDs, then VAT number)
-		$found = $this->findThirdpartyFromEInvoiceSeller($sellerInfo);
+		// Steps 1 and 2: find the thirdparty on its structured identifiers (global IDs, then VAT number).
+		// A vendor chosen by a user for this invoice, on the screen of the received invoice, comes first:
+		// it is how a document carrying no identifier is attached.
+		require_once __DIR__ . '/../document.class.php';
+		$found = array('res' => 0, 'message' => '', 'candidates' => array());
+		$chosenSocid = (int) (Document::readFlowChoicesOfFlow($db, (string) $flowId)['socid'] ?? 0);
+		if ($chosenSocid > 0 && $thirdparty->fetch($chosenSocid) > 0) {
+			$found = array('res' => $chosenSocid, 'message' => 'Thirdparty chosen by a user for this invoice', 'candidates' => array());
+		} else {
+			$found = $this->findThirdpartyFromEInvoiceSeller($sellerInfo);
+		}
 		if ($found['res'] > 0) {
 			$thirdpartyId = $found['res'];
 			$matchedByStructuredIdentifier = true;
@@ -1475,6 +1497,19 @@ trait CommonProtocol
 			}
 		}
 
+		// Then what a user matched once, on the screen of a received invoice, for a line of this vendor
+		// without vendor reference: its GTIN, else its label and unit (see EInvoicingMatch).
+		$supplierIdForMatch = (int) ($lineData['supplierId'] ?? 0);
+		if ($supplierIdForMatch > 0 && $sellerref === '') {
+			require_once __DIR__ . '/../utils/EInvoicingMatch.class.php';
+			$lineMatchKey = EInvoicingMatch::lineKey($lineData);
+			$productId = ($lineMatchKey['type'] !== '') ? EInvoicingMatch::find($db, EInvoicingMatch::OBJECT_PRODUCT, $supplierIdForMatch, $lineMatchKey['type'], $lineMatchKey['key']) : 0;
+			if ($productId > 0) {
+				dol_syslog(__METHOD__ . ' Found product by the match remembered on its ' . $lineMatchKey['type'] . ': ' . $productId);
+				return array('res' => $productId, 'message' => 'Product found by the match remembered on its ' . $lineMatchKey['type'], 'matchtype' => 'remembered');
+			}
+		}
+
 		// Fall back on the canonical form of the reference, for the vendors that do not write it
 		// the same way on their orders and on their invoices. The exact lookup above stays first,
 		// so nothing changes for the vendors that already match, and its index is still used there.
@@ -1699,7 +1734,7 @@ trait CommonProtocol
 	 *
 	 * @param array $lineData Array containing invoice line data extracted from XML
 	 * @param string $flowId Flow identifier source of the product. Used for logging purposes.
-	 * @return array{res:int, message:string, actioncode:string|null, action:string|null, actionurl:string|null, actiondata:array<string,mixed>, allactiondata:array<string,array<string,mixed>>}   Returns array with 'res' (ID of the found or created product, -1 on error) with a 'message' and an optional 'action'.
+	 * @return array{res:int, message:string, matchtype?:string, actioncode?:string|null, action?:string|null, actionurl?:string|null, actiondata?:array<string,mixed>, allactiondata?:array<string,array<string,mixed>>}   Returns array with 'res' (ID of the found or created product, -1 on error) with a 'message', how it was found ('matchtype', 'chosen' for a product a user chose for this line) and an optional 'action'.
 	 */
 	private function _findOrCreateProductFromEinvoiceLine($lineData, $flowId = '')
 	{
@@ -1721,6 +1756,17 @@ trait CommonProtocol
 		global $db, $user, $langs;
 
 		$einvoicing = new EInvoicing($db);
+
+		// The product a user chose for this line on the screen of the received invoice comes first
+		require_once __DIR__ . '/../document.class.php';
+		$chosenProductId = (int) (Document::readFlowChoicesOfFlow($db, (string) $flowId)['lines'][Document::flowLineKey($lineData)] ?? 0);
+		if ($chosenProductId > 0) {
+			require_once DOL_DOCUMENT_ROOT . '/product/class/product.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+			$chosenProduct = new Product($db);
+			if ($chosenProduct->fetch($chosenProductId) > 0) {
+				return array('res' => $chosenProductId, 'message' => 'Product chosen by a user for this line', 'matchtype' => 'chosen');
+			}
+		}
 
 		// Steps 1 to 4: try to find an existing product. A negative answer is an error the user has to solve.
 		$resFind = $this->findProductFromEinvoiceLine($lineData);
@@ -1745,7 +1791,8 @@ trait CommonProtocol
 			$product->label 	= !empty($lineData['prodname'])
 				? trim(dol_substr($lineData['prodname'], 0, 255))
 				: 'Imported product from supplier invoice (Ref: ' . $lineData['parentDocumentNo'] . ')';
-			$product->description = trim($lineData['proddesc'] ?? '');
+			// Written by the vendor: kept as text, the product card prints a description that looks like HTML as is
+			$product->description = dol_nl2br(dol_escape_htmltag(trim((string) ($lineData['proddesc'] ?? '')), 0, 1));
 			$product->tva_tx 	= (float) ($lineData['rateApplicablePercent'] ?? 0);
 			$product->status 	= 0; // Status not to sell
 			$product->status_buy = 1; // Status to buy
