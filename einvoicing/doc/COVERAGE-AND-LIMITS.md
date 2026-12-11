@@ -24,7 +24,7 @@ reason to write it — not because it was overlooked.
 
 ## 1. Billing frameworks (BT-23)
 
-`BR-FR-08` accepts twenty values. `getBillingProcessID()` produces nine of them:
+`BR-FR-08` accepts twenty values. `getBillingProcessID()` produces eleven of them:
 
 | BT-23 | case | produced |
 |---|---|---|
@@ -32,13 +32,17 @@ reason to write it — not because it was overlooked.
 | B2 / S2 / M2 | invoice already paid in full | yes, and only when BT-113 really covers BT-112 (`BR-FR-CO-09`) |
 | B4 / S4 / M4 | final invoice after a deposit | yes |
 | S3 | subcontracting with direct payment (B2G, Chorus Pro) | no |
-| S5 | invoice issued by a subcontractor | no |
-| S6 | invoice issued by a co-contractor | no |
+| S5 | services invoice issued by a subcontractor | yes, when the invoice is set "Invoice issued as" *Subcontractor* on its card (issue #946) |
+| S6 | services invoice issued by a co-contractor | yes, when the invoice is set "Invoice issued as" *Co-contractor* on its card (issue #946) |
 | B7 / S7 | VAT already collected (e-reporting) | no |
 | B8 / S8 / M8 | **multi-vendor invoice** | no — out of reach, see below |
 | B9 / S9 / M9 | **bidirectional self-billing** | no — out of reach, see below |
 
 The prefix is the nature of the lines: `B` goods, `S` services, `M` mixed.
+
+S5 and S6 exist for a services invoice only: when the role is set on an invoice whose frame is `B`
+or `M`, the pre-flight checks refuse it (`FxCheckErrorContractorRoleNotServices`) instead of
+sending it as B1 or M1.
 
 ### Out of scope: multi-vendor (8) and bidirectional self-billing (9)
 
