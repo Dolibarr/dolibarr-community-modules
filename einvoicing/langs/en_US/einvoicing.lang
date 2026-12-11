@@ -726,6 +726,7 @@ EInvoiceDespatchAdviceReference=Despatch advice reference
 EInvoiceDespatchAdviceReferenceHelp=Reference of the delivery note this invoice bills, sent as BT-16. By default the reference of the first validated shipment linked to the invoice, directly or through its order. Fill it only to send another reference.
 # Lock of an already-transmitted invoice
 EInvoiceAlreadyTransmittedLocked=This invoice has already been transmitted to the Access Point (flow %s). A transmitted invoice is immutable: issue a credit note or a corrective invoice to amend it. You can enable re-sending in the module setup to test the platform retry behavior.
+EInvoiceNotGeneratedInvoiceIgnored=This invoice is excluded from e-invoicing: no e-invoice is generated for it. Change its e-invoicing status first if it has to be issued electronically.
 EINVOICING_ALLOW_RESEND_TRANSMITTED=Allow re-sending an already transmitted invoice
 EINVOICING_ALLOW_RESEND_TRANSMITTED_HELP=Off by default. A transmitted invoice is immutable; correct it with a credit note or a corrective invoice. Enable only to deliberately test the Access Point retry behavior (re-sending will be refused as a duplicate).
 EINVOICING_ALLOW_REGEN_TRANSMITTED=Allow regenerating the e-invoice of a transmitted invoice (dev)
