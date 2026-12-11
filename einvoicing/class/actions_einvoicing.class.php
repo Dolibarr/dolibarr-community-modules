@@ -4,6 +4,7 @@
  * Copyright (C) 2026		Charlene Benke			<charlene@patas-monkey.com>
  * Copyright (C) 2026       Frédéric France         <frederic.france@free.fr>
  * Copyright (C) 2026		Jose Martinez				<jose.martinez@pichinov.com>
+ * Copyright (C) 2026		MDW							<mdeweerd@users.noreply.github.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -697,6 +698,11 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 	public function doActions($parameters, $object, &$action, $hookmanager)
 	{
 		global $db, $langs, $user, $conf;
+
+		// A hook only runs in a logged-in request, so $user is always a User here; the core stubs
+		// type the global as nullable, which would flag every ->validate()/->delete()/helper call below.
+		'@phan-var-force User $user';
+		/** @var User $user */
 
 		// Only an admin can disable and enable a module: the others are not told, nor is the check run
 		if (!empty($user->admin)) {
