@@ -435,8 +435,11 @@ flowRecap=Flow recap
 SyncCompletedSuccessfuly=Synchronization completed successfully
 SyncAborted=Synchronization aborted on flow # <b>%s</b> / %s (Flow <b>%s</b>)
 TotalToSync=Total of flows available to synchronize
-TotalNewSync=Total of new flows synchronized
-TotalSkippedSync=Total of flows skipped (existing or already processed)
+TotalNewSync=Total of flows processed
+TotalSkippedSync=Total of flows already collected
+TotalCollectedSync=Total of new flows collected
+TotalFailedSync=Total of flows that failed (kept for the next synchronization)
+TotalWaitingSync=Total of flows waiting for a flow they may depend on
 TotalPostponedSync=Total of flows postponed (not imported, retried on the next synchronization)
 UsingYourOwnBillingAccount=Via subscription and direct account
 NeedASubscriptionTo=Need a membership to %s
@@ -1436,3 +1439,12 @@ EInvoicingUntdid4451TRR=Requested tariff
 EInvoicingUntdid4451TXD=Tax declaration
 EInvoicingUntdid4451WHI=Warehouse instruction/information
 EInvoicingUntdid4451ZZZ=Mutually defined
+
+# Reception journal
+EInvoiceProcessingStatus=Processing status
+EInvoiceProcessingMessage=Processing message
+EInvoiceProcessingAttempts=Processing attempts
+EInvoiceProcessingLastAttempt=Last processing attempt
+EINVOICING_RECEPTION_CONTINUE_ON_ERROR=Go on with the other received flows when one fails
+EINVOICING_RECEPTION_CONTINUE_ON_ERROR_HELP=Every received flow is first recorded in the journal of the module with its documents, then processed. By default, a synchronization stops on the first flow that cannot be processed (a vendor or a product not found, for example), and processes it again on the next run. With this option, the synchronization goes on with the other flows. The flow in error stays in the journal and is processed again on the next run. The supplier invoices of the same vendor, and the statuses received about supplier invoices, wait for it, so that an invoice is never imported before the one it follows.
+EInvoiceDuplicateFlowRecords=%s received flows are recorded more than once in the list of documents of the module (%s). Delete the extra records, keeping the one linked to an invoice, then disable and enable the module: each flow then gets a single record, which protects against processing it twice.
