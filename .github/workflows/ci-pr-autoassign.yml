@@ -16,7 +16,7 @@
 #       -> attempt per reviewer (if a reviewer fails, log and continue)
 #       -> the step fails only if no reviewer could be added
 #
-name: Set reviewers and label according to module MAINTENERS
+name: Set reviewers and label according to module MAINTAINERS
 
 permissions:
   pull-requests: write
@@ -194,7 +194,7 @@ jobs:
           current_reviewers=""
           current_path=""
 
-          echo "Process each line of the MAINTENERS file"
+          echo "Process each line of the MAINTAINERS file"
           while IFS= read -r line; do
             #echo Process line $line
             if [[ "$line" =~ ^M:[[:space:]].*/[[:space:]]*([A-Za-z0-9_-]+)$ ]]; then

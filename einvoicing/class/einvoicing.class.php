@@ -2140,8 +2140,8 @@ class EInvoicing
 				$resprints .= '<script type="text/javascript">
 				(function(){
 					function einvoiceCheckDirectory(){
-						$("#einvoice-directory").html("' . dol_escape_js($langs->trans("EInvoicingDirectoryChecking")) . '").addClass("opacitymedium");
-						$.get("' . $urlajaxdir . '", { token: "' . currentToken() . '", ref: "' . dol_escape_js($object->ref) . '" }, function(data){
+						$("#einvoice-directory").html("' . dol_escape_js($langs->trans("EInvoicingDirectoryChecking"), 2) . '").addClass("opacitymedium");
+						$.get("' . $urlajaxdir . '", { token: "' . currentToken() . '", ref: "' . dol_escape_js($object->ref, 2) . '" }, function(data){
 							if (typeof data === "string") { try { data = JSON.parse(data); } catch(e){ console.error("checkdirectory: not JSON", data); return; } }
 							$("#einvoice-directory").html(data.html || "").removeClass("opacitymedium");
 						}, "text").fail(function(x){ console.error("checkdirectory ajax", x.status, x.statusText); });
@@ -2324,7 +2324,7 @@ class EInvoicing
 
                     $.get("' . $urlajax . '", {
                         token: "' . currentToken() . '",
-                        ref: "' . dol_escape_js($object->ref) . '"
+                        ref: "' . dol_escape_js($object->ref, 2) . '"
                     }, function (data) {
     					if (typeof data === "string") {
 	        				try {
@@ -2638,11 +2638,11 @@ class EInvoicing
 						var countCheckInvoiceStatus = 1;
 
                         function checkSupplierInvoiceStatus() {
-                            console.log("checkSupplierInvoiceStatus Last LC message for invoice is STATUS_AWAITING_VALIDATION, so we check invoice status (try " + countCheckInvoiceStatus + ") to url '.dol_escape_js($urlajax).'...");
+                            console.log("checkSupplierInvoiceStatus Last LC message for invoice is STATUS_AWAITING_VALIDATION, so we check invoice status (try " + countCheckInvoiceStatus + ") to url '.dol_escape_js($urlajax, 2).'...");
 
                             $.get("' . $urlajax . '", {
                                 token: "' . currentToken() . '",
-                                id: "' . dol_escape_js($object->id) . '"
+                                id: "' . dol_escape_js($object->id, 2) . '"
                             }, function (data) {
                                 if (!data || typeof data.statusvalidationlabel === "undefined") {
                                     console.log("checkSupplierInvoiceStatus no data returned");
@@ -2933,7 +2933,7 @@ class EInvoicing
 			f.method = "post";
 			f.action = "' . $addUrl . '";
 			var fields = {
-				token: "' . dol_escape_js($addToken) . '",
+				token: "' . dol_escape_js($addToken, 2) . '",
 				action: "pdp_addrouting",
 				new_routing_id: document.getElementById("pdp_new_routing_id").value,
 				new_routing_info: document.getElementById("pdp_new_routing_info").value
@@ -3095,7 +3095,7 @@ class EInvoicing
 			'0' => $langs->trans("No"),
 		);
 
-		return $form->selectarray('merge_line_charges', $options, $current, 0, 0, 0, '', 0, 0, 0, '', 'minwidth200 maxwidth300 widthcentpercentminusx');
+		return $form->selectarray('merge_line_charges', $options, $current, 0, 0, 0, '', 0, 0, 0, '', 'minwidth200 maxwidth300 maxwidth200onsmartphone widthcentpercentminusx');
 	}
 
 	/**
@@ -3125,16 +3125,16 @@ class EInvoicing
 			if (version_compare(DOL_VERSION, '22.0.0', '<')) {
 				// Before v22, select_produits_fournisseurs() uses print instead of return
 				ob_start();
-				$form->select_produits_fournisseurs($socid, $selected, $htmlname, $filtertype, '', array(), 0, 1, 'maxwidth300');
+				$form->select_produits_fournisseurs($socid, $selected, $htmlname, $filtertype, '', array(), 0, 1, 'maxwidth300 maxwidth200onsmartphone widthcentpercentminusx');
 				$out = ob_get_clean();
 			} else {
-				$out = $form->select_produits_fournisseurs($socid, $selected, $htmlname, $filtertype, '', array(), 0, 1, 'maxwidth300', '', 1);
+				$out = $form->select_produits_fournisseurs($socid, $selected, $htmlname, $filtertype, '', array(), 0, 1, 'maxwidth300 maxwidth200onsmartphone widthcentpercentminusx', '', 1);
 			}
 		} else {
 			// Combo: select_produits_fournisseurs() asks the list without any limit, so it loads every
 			// product of the database. Call the list the way the core calls it for its own combos, with
 			// the number of products the user allowed in a select.
-			$out = $form->select_produits_fournisseurs_list($socid, $selected, $htmlname, $filtertype, '', '', $status, 0, getDolGlobalInt('PRODUIT_LIMIT_SIZE', 1000), 1, 'maxwidth300', getDolGlobalInt('SUPPLIER_SHOW_STOCK_IN_PRODUCTS_COMBO'));
+			$out = $form->select_produits_fournisseurs_list($socid, $selected, $htmlname, $filtertype, '', '', $status, 0, getDolGlobalInt('PRODUIT_LIMIT_SIZE', 1000), 1, 'maxwidth300 maxwidth200onsmartphone widthcentpercentminusx', getDolGlobalInt('SUPPLIER_SHOW_STOCK_IN_PRODUCTS_COMBO'));
 		}
 
 		$status = $savstatus;
