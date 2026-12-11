@@ -156,6 +156,28 @@ class InterfaceEInvoicingTriggers extends DolibarrTriggers
 				}
 			}
 
+			// What the import of its received invoices writes in the buying prices of this vendor. '' leaves
+			// the decision to the setup. A save that does not carry the fields (API, mass action, import)
+			// leaves the rule untouched.
+			if (GETPOSTISSET('einvoicing_buyprice_learn_refs') || GETPOSTISSET('einvoicing_buyprice_update_prices')) {
+				require_once dirname(__DIR__, 2) . '/class/utils/BuyPriceRules.class.php';
+				$current = BuyPriceRules::vendorRule($this->db, $socId);
+				$values = array();
+				foreach (array(BuyPriceRules::LEARN, BuyPriceRules::PRICE) as $what) {
+					$htmlname = 'einvoicing_' . BuyPriceRules::RULE_NAMES[$what];
+					if (!GETPOSTISSET($htmlname)) {
+						$values[$what] = $current[$what];
+						continue;
+					}
+					$posted = GETPOST($htmlname, 'aZ09');
+					$values[$what] = ($posted === '1' ? 1 : ($posted === '0' ? 0 : null));
+				}
+				if (BuyPriceRules::setVendorRule($this->db, $socId, $values[BuyPriceRules::LEARN], $values[BuyPriceRules::PRICE], $user) < 0) {
+					$error++;
+					$this->errors[] = $this->db->lasterror();
+				}
+			}
+
 			// Identifier this customer gave us as its supplier, sent as BT-29 (issue #1151). An empty value
 			// deletes it. A save that does not carry the field (API, mass action, import) leaves it untouched.
 			if (GETPOSTISSET('einvoicing_seller_id_by_buyer')) {
@@ -616,6 +638,21 @@ class InterfaceEInvoicingTriggers extends DolibarrTriggers
 					// the invoice, which never unlocked the deletion, and its translations still say so.
 					$this->errors[] = $langs->trans('EinvoicingCantDeleteAValidatedSupplierInvoice');
 					return -1;
+				}
+
+				// The received flow goes back to the reception journal, waiting for validation, with its
+				// documents: the vendor or the products can be corrected and the invoice imported again.
+				if (getDolGlobalString('EINVOICING_PDP')) {
+					$providerManager = new PDPProviderManager($this->db);
+					$provider = $providerManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
+					if (is_object($provider) && $provider->supportsReceptionJournal()) {
+						dol_include_once('einvoicing/class/document.class.php');
+						$providershort = (string) preg_replace('/ViaPartner$/', '', (string) $provider->providerName);
+						if (Document::returnImportedFlowsOfDeletedDraft($this->db, $invoicetodelete, $providershort) < 0) {
+							$this->errors[] = $langs->trans('EinvoicingFailedToDetachTheFlowOfADeletedSupplierInvoice', $object->id);
+							return -1;
+						}
+					}
 				}
 
 				if ($this->detachEInvoicingRecordsOfSupplierInvoice((int) $object->id) < 0) {

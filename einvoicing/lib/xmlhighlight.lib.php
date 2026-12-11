@@ -247,3 +247,22 @@ pre.xmlsource .xmlpi { color: #7c7c88; }
 
 	return $out;
 }
+
+/**
+ * Page showing a source escaped, for the preview window of the core (document_preview() shows a page
+ * in an object): the file received itself is never shown, it could carry a stylesheet rendering HTML.
+ *
+ * @param	string	$sourcehtml		Source, already escaped (einvoicingXmlSourceToHtml() or dol_escape_htmltag())
+ * @param	string	$title			Title of the page
+ * @return	void
+ */
+function einvoicingPrintSourcePreviewPage($sourcehtml, $title)
+{
+	$nonce = function_exists('getNonce') ? getNonce() : '';
+	header('Content-Type: text/html; charset=UTF-8');
+	header('X-Content-Type-Options: nosniff');
+	print '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>'.dol_escape_htmltag($title).'</title>';
+	print '<style'.($nonce ? ' nonce="'.$nonce.'"' : '').'>body { margin: 0; font-family: monospace; font-size: 12px; } pre.xmlsource { border: 0; }</style>';
+	print einvoicingXmlSourceCss(1, $nonce);
+	print '</head><body><pre class="xmlsource">'.$sourcehtml.'</pre></body></html>';
+}

@@ -1699,26 +1699,21 @@ class CIIProtocol extends AbstractProtocol
 			// document announces (issue #781).
 			$this->alignInvoiceTotalsWithDocument($supplierInvoiceId, $parsedHeader, $return_messages, $lineTotalContradiction);
 
-			// Create or update supplier prices for imported products
+			// Create or update supplier prices for imported products, as the setup, the rule of the vendor
+			// and the choices made on the lines of the received invoice decide (see BuyPriceRules)
 			if (!empty($supplierPriceEntries)) {
-				require_once DOL_DOCUMENT_ROOT . '/fourn/class/fournisseur.product.class.php';
+				require_once __DIR__ . '/../utils/BuyPriceRules.class.php';
+				require_once __DIR__ . '/../document.class.php';
+				$flowChoices = Document::readFlowChoicesOfFlow($db, (string) $flowId);
 				foreach ($supplierPriceEntries as $entry) {
-					$productFourn = new ProductFournisseur($db);
-					$productFourn->id = $entry['productId'];
-					$result = $productFourn->update_buyprice(
-						1,                    // qty min
-						$entry['unitPrice'],  // prix unitaire HT
-						$user,
-						'HT',
-						$supplier,
-						0,                    // availability
-						$entry['refFourn'],   // ref fournisseur
-						$entry['tvaTx']
-					);
-					if ($result < 0) {
-						dol_syslog(__METHOD__ . ' Failed to create supplier price for product id=' . $entry['productId'] . ': ' . $productFourn->error, LOG_WARNING);
+					if ($entry['refFourn'] === '') {
+						continue;
+					}
+					$result = BuyPriceRules::applyToImportedLine($db, $user, $supplier, $entry, $flowChoices);
+					if ($result['res'] < 0) {
+						dol_syslog(__METHOD__ . ' Failed to write the supplier price of product id=' . $entry['productId'] . ': ' . $result['message'], LOG_WARNING);
 					} else {
-						dol_syslog(__METHOD__ . ' Supplier price created/updated for product id=' . $entry['productId'], LOG_DEBUG);
+						dol_syslog(__METHOD__ . ' Supplier price of product id=' . $entry['productId'] . ' ref=' . $entry['refFourn'] . ': ' . $result['status'], LOG_DEBUG);
 					}
 				}
 			}
@@ -1915,15 +1910,21 @@ class CIIProtocol extends AbstractProtocol
 				$productId = $res['res'];
 				$productMatchType = (string) ($res['matchtype'] ?? '');
 
-				// Collect supplier price data to be created after invoice is saved.
+				// Collect supplier price data to be created after invoice is saved, where BuyPriceRules
+				// decides what is written of it.
 				// Not for a default routing product: it is a catch-all, so gluing the vendor reference of
 				// the line onto it would make every next invoice match it instead of the real product.
-				if ($productId > 0 && $productMatchType != 'defaultrouting' && trim((string) ($parsedLine['prodsellerid'] ?? '')) !== '') {
+				// Not for a product a user chose for this invoice only either, on the screen of the received
+				// invoice: remembering it for the vendor is a choice of that screen.
+				// A reference linked to the buying price it is ordered by stands for that buying price.
+				if ($productId > 0 && !in_array($productMatchType, array('defaultrouting', 'chosen'), true) && trim((string) ($parsedLine['prodsellerid'] ?? '')) !== '') {
+					require_once __DIR__ . '/../document.class.php';
 					$supplierPriceEntries[] = [
 						'productId' => $productId,
 						'unitPrice' => $this->resolveLineUnitPrice($parsedLine),
-						'refFourn'  => (string) $parsedLine['prodsellerid'],
+						'refFourn'  => ($productMatchType == 'alias') ? (string) ($res['buyref'] ?? '') : (string) $parsedLine['prodsellerid'],
 						'tvaTx'     => (float) ($parsedLine['rateApplicablePercent'] ?? 0),
+						'lineKey'   => Document::flowLineKey($parsedLine),
 					];
 				}
 			}

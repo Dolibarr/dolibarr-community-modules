@@ -112,6 +112,11 @@ if (!$user->admin) {
 	accessforbidden();
 }
 
+// The two options on the buying prices of the vendors exist in database before they are shown, so the
+// form shows what the import does (see BuyPriceRules::setupDecision())
+require_once __DIR__.'/../class/utils/BuyPriceRules.class.php';
+BuyPriceRules::materializeSetup($db);
+
 $ProtocolManager = new ProtocolManager($db);
 $protocolsList = $ProtocolManager->getProtocolsList();
 
@@ -281,6 +286,27 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->cssClass = 'minwidth500';
 	$item->fieldParams['warningifon'] = 1;
 
+	// Setup conf to choose whether the received supplier invoices are imported by the synchronization or
+	// wait for a user. Automatic by default, as it always was. Only for the access points whose
+	// synchronization keeps a reception journal.
+	$receptionProvider = getDolGlobalString('EINVOICING_PDP') ? (new PDPProviderManager($db))->getProvider(getDolGlobalString('EINVOICING_PDP')) : null;
+	if (is_object($receptionProvider) && $receptionProvider->supportsReceptionJournal()) {
+		$item = $formSetup->newItem('EINVOICING_RECEPTION_MODE')->setAsSelect(array(
+			'auto' => $langs->transnoentities('EInvoiceReceptionModeAuto'),
+			'validate' => $langs->transnoentities('EInvoiceReceptionModeValidate'),
+		));
+		$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_MODE_HELP');
+		$item->defaultFieldValue = 'auto';
+		$item->cssClass = 'minwidth500';
+	}
+
+	// Setup conf to go on with the other flows when the processing of one fails. Off by default: a run
+	// used to stop on the first business error, and keeps doing so unless asked.
+	$item = $formSetup->newItem('EINVOICING_RECEPTION_CONTINUE_ON_ERROR')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_CONTINUE_ON_ERROR_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+
 	// Setup conf to to enable a limit of flows to synchronize per one synchronization call
 	/* This option is useless, should be always on. Disabling it is possible by editing hidden cosntant
 	$item = $formSetup->newItem('EINVOICING_FLOWS_SYNC_CALL_LIMIT')->setAsYesNo();
@@ -305,6 +331,23 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->helpText = $langs->transnoentities('EINVOICING_SEND_APPROVED_ON_VALIDATION_HELP');
 	$item->defaultFieldValue = '0';
 	$item->cssClass = 'minwidth500';
+
+	// What the import writes in the buying prices of the vendors. A vendor may have its own rule, and each
+	// line can be decided on the screen of a received invoice: these are what holds when nothing else is said.
+	$itemtitle = $formSetup->newItem('EINVOICING_RECEPTION_BUYPRICES');
+	$itemtitle->setAsTitle();
+	$itemtitle->nameText = '<b>'.$langs->trans("EINVOICING_RECEPTION_BUYPRICES").'</b>';
+
+	$item = $formSetup->newItem('EINVOICING_RECEPTION_LEARN_SUPPLIER_REFS')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_LEARN_SUPPLIER_REFS_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+
+	$item = $formSetup->newItem('EINVOICING_RECEPTION_UPDATE_SUPPLIER_PRICES')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_UPDATE_SUPPLIER_PRICES_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+	$item->fieldParams['warningifon'] = 1;
 
 	// Tell the vendor of a supplier invoice that its payment has been sent (status 211), as soon as the
 	// invoice is classified paid in Dolibarr. Optional status of the reform, hence off by default: it is
@@ -372,6 +415,13 @@ $einvoicing = new EInvoicing($db);
 
 //$stringwarning = pdpShowWarning($einvoicing);
 //print $stringwarning;
+
+// A flow recorded twice keeps the unique key of the reception journal from being created
+dol_include_once('/einvoicing/class/document.class.php');
+$duplicateFlows = Document::fetchDuplicateFlowRecords($db);
+if (!empty($duplicateFlows)) {
+	print '<div class="warning">'.$langs->transnoentitiesnoconv("EInvoiceDuplicateFlowRecords", (string) count($duplicateFlows), dol_escape_htmltag(implode(', ', array_slice(array_keys($duplicateFlows), 0, 10)).(count($duplicateFlows) > 10 ? ', ...' : ''))).'</div>';
+}
 
 print '<form name="options" action="'.$_SERVER["PHP_SELF"].'" method="POST">';
 print '<input type="hidden" name="token" value="'.newToken().'">';
