@@ -105,7 +105,8 @@ class SuperPDPProvider extends AbstractPDPProvider
 
 			$this->config['client_id'] = dolibarr_get_const($db, 'EINVOICING_SUPERPDP_CLIENT_ID'.($envislive ? '_PROD' : ''), $entitymaster);
 			$this->config['client_secret'] = dolibarr_get_const($db, 'EINVOICING_SUPERPDP_CLIENT_SECRET'.($envislive ? '_PROD' : ''), $entitymaster);
-			$this->config['dol_prefix'] = dolibarr_get_const($db, 'EINVOICING_SUPERPDP_CLIENT_ID', $entitymaster) == 'SUPERPDPViaPartner' ? 'EINVOICING_SUPERPDPVIAPARTNER' : 'EINVOICING_SUPERPDP';
+			// The provider kind is held by EINVOICING_PDP, not by the client id: the token of a via-partner master is stored under its own prefix.
+			$this->config['dol_prefix'] = dolibarr_get_const($db, 'EINVOICING_PDP', $entitymaster) == 'SUPERPDPViaPartner' ? 'EINVOICING_SUPERPDPVIAPARTNER' : 'EINVOICING_SUPERPDP';
 			$this->config['live'] = $envislive;
 		}
 
