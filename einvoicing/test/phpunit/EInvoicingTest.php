@@ -190,6 +190,10 @@ class EInvoicingTest extends CommonClassTest
 		$invoice->thirdparty->country_code = 'FR';
 		$this->assertSame(EInvoicing::STATUS_NOT_GENERATED, $einvoicing->needEInvoiceManagement($invoice));
 
+		// No country known: no reason to classify it, the default stays Unknown.
+		$invoice->thirdparty->country_code = '';
+		$this->assertSame(0, $einvoicing->needEInvoiceManagement($invoice));
+
 		$conf->global->EINVOICING_SKIP_B2C = $saved[0];
 		$conf->global->EINVOICING_USE_BILLING_CONTACT_AS_BUYER = $saved[1];
 	}
