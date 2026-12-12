@@ -281,6 +281,13 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->cssClass = 'minwidth500';
 	$item->fieldParams['warningifon'] = 1;
 
+	// Setup conf to go on with the other flows when the processing of one fails. Off by default: a run
+	// used to stop on the first business error, and keeps doing so unless asked.
+	$item = $formSetup->newItem('EINVOICING_RECEPTION_CONTINUE_ON_ERROR')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_CONTINUE_ON_ERROR_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+
 	// Setup conf to to enable a limit of flows to synchronize per one synchronization call
 	/* This option is useless, should be always on. Disabling it is possible by editing hidden cosntant
 	$item = $formSetup->newItem('EINVOICING_FLOWS_SYNC_CALL_LIMIT')->setAsYesNo();
@@ -372,6 +379,13 @@ $einvoicing = new EInvoicing($db);
 
 //$stringwarning = pdpShowWarning($einvoicing);
 //print $stringwarning;
+
+// A flow recorded twice keeps the unique key of the reception journal from being created
+dol_include_once('/einvoicing/class/document.class.php');
+$duplicateFlows = Document::fetchDuplicateFlowRecords($db);
+if (!empty($duplicateFlows)) {
+	print '<div class="warning">'.$langs->transnoentitiesnoconv("EInvoiceDuplicateFlowRecords", (string) count($duplicateFlows), dol_escape_htmltag(implode(', ', array_slice(array_keys($duplicateFlows), 0, 10)).(count($duplicateFlows) > 10 ? ', ...' : ''))).'</div>';
+}
 
 print '<form name="options" action="'.$_SERVER["PHP_SELF"].'" method="POST">';
 print '<input type="hidden" name="token" value="'.newToken().'">';
