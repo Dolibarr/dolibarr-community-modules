@@ -45,6 +45,10 @@ class modDoliSecure extends DolibarrModules
 
 		$this->db = $db;
 
+		// Cron definition constants live on the checker class, so the descriptor and
+		// DoliSecureChecker::ensureCronJob() can never drift apart
+		dol_include_once('/dolisecure/class/dolisecurechecker.class.php');
+
 		// Id for module (must be unique).
 		// Use here a free id (See in Home -> System information -> Dolibarr for list of used modules id).
 		$this->numero = 423146; // TODO Go on page https://wiki.dolibarr.org/index.php/List_of_modules_id to reserve an id number for your module
@@ -277,18 +281,18 @@ class modDoliSecure extends DolibarrModules
 		/* BEGIN MODULEBUILDER CRON */
 		$this->cronjobs = array(
 			0 => array(
-				'label' => 'DoliSecureCheckCveJob',
-				'jobtype' => 'method',
-				'class' => '/dolisecure/class/dolisecurechecker.class.php',
-				'objectname' => 'DoliSecureChecker',
-				'method' => 'doScheduledJob',
-				'parameters' => '0',
-				'comment' => 'Check the installed Dolibarr version against the NVD CVE database',
-				'frequency' => 1,
-				'unitfrequency' => 86400,
-				'status' => 1,
-				'test' => 'isModEnabled("dolisecure")',
-				'priority' => 50,
+				'label' => DoliSecureChecker::CRON_LABEL,
+				'jobtype' => DoliSecureChecker::CRON_JOBTYPE,
+				'class' => DoliSecureChecker::CRON_CLASS,
+				'objectname' => DoliSecureChecker::CRON_OBJECTNAME,
+				'method' => DoliSecureChecker::CRON_METHOD,
+				'parameters' => DoliSecureChecker::CRON_PARAMETERS,
+				'comment' => DoliSecureChecker::CRON_COMMENT,
+				'frequency' => DoliSecureChecker::CRON_FREQUENCY,
+				'unitfrequency' => DoliSecureChecker::CRON_UNITFREQUENCY,
+				'status' => DoliSecureChecker::CRON_STATUS,
+				'test' => DoliSecureChecker::CRON_TEST,
+				'priority' => DoliSecureChecker::CRON_PRIORITY,
 			),
 		);
 		/* END MODULEBUILDER CRON */
@@ -389,7 +393,13 @@ class modDoliSecure extends DolibarrModules
 			}
 		}
 
-		return $this->_init($sql, $options);
+		$result = $this->_init($sql, $options);
+		if ($result >= 0) {
+			// Re-create the daily CVE-check cron entry if its definition is missing (lost llx_cronjob row)
+			$checker = new DoliSecureChecker($this->db);
+			$checker->ensureCronJob();
+		}
+		return $result;
 	}
 
 	/**
