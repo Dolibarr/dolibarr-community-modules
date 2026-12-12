@@ -1,5 +1,6 @@
 <?php
 /* Copyright (C) 2026	Joliciel	<contact@joliciel.fr>
+ * Copyright (C) 2026		MDW			<mdeweerd@users.noreply.github.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -126,7 +127,7 @@ if ($action == 'checknow') {
 	$result = $checker->check(true);
 
 	if ($result['status'] === 'error') {
-		setEventMessages($langs->trans('DoliSecureCheckError', $result['error']), null, 'errors');
+		setEventMessages($langs->trans('DoliSecureCheckError', dol_escape_htmltag($result['error'])), null, 'errors');
 	} elseif ($result['status'] === 'vulnerable') {
 		setEventMessages($langs->trans('DoliSecureVulnerabilityFound', count($result['cves']), $result['version']), null, 'warnings');
 	} else {
@@ -199,7 +200,7 @@ if ($last['status'] === 'vulnerable') {
 	print ' <span class="badge badge-status4 badge-status">'.$langs->trans('DoliSecureOk').'</span>';
 } elseif ($last['status'] === 'error') {
 	print img_picto('', 'fa-shield-alt', 'class="pictofixedwidth valignmiddle"', 0, 0, 0, '', 'text-warning');
-	print ' '.$langs->trans('DoliSecureCheckError', $last['error']);
+	print ' '.$langs->trans('DoliSecureCheckError', dol_escape_htmltag($last['error']));
 } else {
 	print $langs->trans('DoliSecureNeverChecked');
 }
