@@ -80,6 +80,7 @@ include_once __DIR__.'/class/providers/PDPProviderManager.class.php';
 include_once __DIR__.'/class/protocols/ProtocolManager.class.php';
 include_once __DIR__.'/class/document.class.php';
 include_once __DIR__.'/class/einvoicing.class.php';
+include_once __DIR__.'/lib/einvoicing_vendorref.lib.php';
 
 // Load translation files required by the page
 $langs->loadLangs(array("einvoicing@einvoicing", "products", "companies", "bills", "other"));
@@ -232,15 +233,29 @@ if ($action == 'savemapping' && $permissiontoadd && !empty($parsedLines) && $soc
 
 			$productFourn = new ProductFournisseur($db);
 			$productFourn->id = $idprod;
+			$unitprice = einvoicingLineUnitPrice($protocol, $parsedLine);	// unit price without tax, BT-146 brought back to one unit
+			$currencyargs = einvoicingBuyPriceCurrencyArgs($unitprice);
 			$resultbuyprice = $productFourn->update_buyprice(
 				1,															// qty min
-				einvoicingLineUnitPrice($protocol, $parsedLine),			// unit price without tax, BT-146 brought back to one unit
+				$unitprice,
 				$user,
 				'HT',
 				$supplier,
 				0,															// availability
 				$reffourn,													// vendor reference
-				(float) ($parsedLine['rateApplicablePercent'] ?? 0)
+				(float) ($parsedLine['rateApplicablePercent'] ?? 0),
+				0,
+				0,
+				0,
+				0,
+				0,
+				'',
+				array(),
+				'',
+				$currencyargs[0],
+				$currencyargs[1],
+				$currencyargs[2],
+				$currencyargs[3]
 			);
 
 			if ($resultbuyprice < 0) {
