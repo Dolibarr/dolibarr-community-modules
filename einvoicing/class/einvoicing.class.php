@@ -1321,7 +1321,7 @@ class EInvoicing
 		if ($elementType === 'invoice_supplier') {
 			dol_include_once('einvoicing/class/utils/SupplierInvoiceHelper.class.php');
 			dol_include_once('fourn/class/fournisseur.facture.class.php');
-			if (SupplierInvoiceHelper::refusedSourceOfCreditNote((int) $elementId) > 0) {
+			if (SupplierInvoiceHelper::refusedSourceRefOfCreditNote((int) $elementId) !== '') {
 				foreach (self::STATUSES_ACCEPTING_A_DOCUMENT as $code) {
 					unset($statuses[$code]);
 				}
@@ -4787,6 +4787,14 @@ class EInvoicing
 		if (!$db->query($sql)) {
 			dol_syslog(__METHOD__ . ' SQL error: ' . $db->lasterror(), LOG_ERR);
 			return -1;
+		}
+
+		// A refusal sent from the reception journal that the platform rejected: the invoice was not refused,
+		// so it waits again, where it can be refused once more or imported
+		if ($lcMessageRow && $lcMessageRow->element_type === 'einvoicing_document' && (int) $lcMessageRow->lc_status === self::STATUS_REFUSED
+			&& strtolower((string) $validationStatus) === 'error') {
+			dol_include_once('einvoicing/class/document.class.php');
+			Document::reopenRejectedRefusal($db, (int) $lcMessageRow->element_id, (string) $validationMessage);
 		}
 
 		if ($lcMessageRow && $lcMessageRow->element_type === 'invoice_supplier') {

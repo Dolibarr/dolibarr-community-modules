@@ -155,6 +155,10 @@ include DOL_DOCUMENT_ROOT.'/core/actions_fetchobject.inc.php'; // Must be 'inclu
 $permissiontoread = $user->hasRight('einvoicing', 'read');
 $permissiontoadd = $user->hasRight('einvoicing', 'write'); // Used by the include of actions_addupdatedelete.inc.php and actions_lineupdown.inc.php
 $permissiontodelete = (int) ($user->hasRight('einvoicing', 'delete') || ($permissiontoadd && isset($object->status) && $object->status == $object::STATUS_DRAFT));
+// A received invoice refused or ignored without being imported is kept, see Document::isKeptForRecord()
+if ($object->id > 0 && $object->isKeptForRecord()) {
+	$permissiontodelete = 0;
+}
 $permissionnote = $user->hasRight('einvoicing', 'write'); // Used by the include of actions_setnotes.inc.php
 $permissiondellink = $user->hasRight('einvoicing', 'write'); // Used by the include of actions_dellink.inc.php
 
