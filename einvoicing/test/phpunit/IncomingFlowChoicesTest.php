@@ -21,9 +21,8 @@
  *      \ingroup    test
  *      \brief      PHPUnit test for Document::listIncomingFlowsForMapping(), the list of flows the
  *                  manual product mapping (einvoicing/product_mapping.php) can be started from.
- *                  A flow is worth mapping on both sides of the import, so the list is built from the
- *                  synchronization queue and from the documents already received - and a flow held by
- *                  both is one entry, not two.
+ *                  A flow is worth mapping on both sides of the import, so the list holds the received
+ *                  supplier invoices of the reception journal, the ones not imported yet first.
  *      \remarks    To run this script as CLI: phpunit filename.php
  */
 
@@ -63,58 +62,29 @@ $conf->global->MAIN_DISABLE_ALL_MAILS = 1;
  */
 class IncomingFlowChoicesTest extends CommonClassTest
 {
-	/** @var string Flow only waiting in the synchronization queue */
-	const FLOW_QUEUED = 'i_test1050_queued';
-	/** @var string Flow only received as a document */
-	const FLOW_RECEIVED = 'i_test1050_received';
-	/** @var string Flow both queued and received */
-	const FLOW_BOTH = 'i_test1050_both';
+	/** @var string Flow received and not imported yet */
+	const FLOW_WAITING = 'i_test1050_waiting';
+	/** @var string Flow received and imported */
+	const FLOW_IMPORTED = 'i_test1050_imported';
 	/** @var string Flow of a document sent by us */
 	const FLOW_OUTGOING = 'ie_test1050_sent';
 
 	/**
-	 * Write a row in the queue of the flows a synchronization could not import.
-	 *
-	 * The table is created when the module is activated, so an instance whose module was upgraded
-	 * without being activated again does not have it yet. The tested method answers the received
-	 * documents alone in that case, which is not what these two tests are about: they are skipped
-	 * rather than turned red on a state of the database.
+	 * Write a row in the reception journal.
 	 *
 	 * @param	string	$flowid		Flow id assigned by the platform
-	 * @param	string	$reason		Reason code that queued it
-	 * @return	void
-	 */
-	private function queueFlow($flowid, $reason = 'PRODUCT_NOT_FOUND')
-	{
-		global $db, $user, $conf;
-
-		if (!in_array(MAIN_DB_PREFIX . "einvoicing_sync_pending", (array) $db->DDLListTables($db->database_name, MAIN_DB_PREFIX . "einvoicing_sync_pending"), true)) {
-			$this->markTestSkipped('This Dolibarr has no ' . MAIN_DB_PREFIX . 'einvoicing_sync_pending table: activate the module to create it.');
-		}
-
-		$sql = "INSERT INTO " . MAIN_DB_PREFIX . "einvoicing_sync_pending";
-		$sql .= " (entity, provider, flow_id, flow_direction, flow_type, tracking_idref, reason_code, match_data, status, date_creation, fk_user_creat)";
-		$sql .= " VALUES (" . ((int) $conf->entity) . ", 'TEST', '" . $db->escape($flowid) . "', 'In', 'SupplierInvoice', 'FA-1050-1', '" . $db->escape($reason) . "',";
-		$sql .= " '" . $db->escape('{"name":"Vendor of the flow list test"}') . "', 0, '" . $db->idate(dol_now()) . "', " . ((int) $user->id) . ")";
-
-		$this->assertNotFalse($db->query($sql), 'Could not queue the flow: ' . $db->lasterror());
-	}
-
-	/**
-	 * Write a row in the documents received from the platform.
-	 *
-	 * @param	string	$flowid		Flow id assigned by the platform
+	 * @param	string	$status		Processing status of the flow
 	 * @param	string	$direction	'In' for a received document, 'Out' for one we sent
 	 * @return	void
 	 */
-	private function receiveFlow($flowid, $direction = 'In')
+	private function receiveFlow($flowid, $status = Document::PROCESSING_IMPORTED, $direction = 'In')
 	{
 		global $db, $user, $conf;
 
 		$sql = "INSERT INTO " . MAIN_DB_PREFIX . "einvoicing_document";
-		$sql .= " (entity, provider, flow_id, flow_direction, flow_type, tracking_idref, status, submittedat, date_creation, fk_user_creat)";
+		$sql .= " (entity, provider, flow_id, flow_direction, flow_type, tracking_idref, status, processing_status, submittedat, date_creation, fk_user_creat)";
 		$sql .= " VALUES (" . ((int) $conf->entity) . ", 'TEST', '" . $db->escape($flowid) . "', '" . $db->escape($direction) . "', 'SupplierInvoice', 'FA-1050-2', 0,";
-		$sql .= " '" . $db->idate(dol_now()) . "', '" . $db->idate(dol_now()) . "', " . ((int) $user->id) . ")";
+		$sql .= " '" . $db->escape($status) . "', '" . $db->idate(dol_now()) . "', '" . $db->idate(dol_now()) . "', " . ((int) $user->id) . ")";
 
 		$this->assertNotFalse($db->query($sql), 'Could not record the received document: ' . $db->lasterror());
 	}
@@ -138,41 +108,26 @@ class IncomingFlowChoicesTest extends CommonClassTest
 	}
 
 	/**
-	 * A flow waiting in the queue and a document already received are both worth mapping: the queue
-	 * holds the flows blocked on a missing product, and a received document is where a mapping is
-	 * prepared for the next invoice of that vendor.
+	 * A flow not imported yet and a flow already imported are both worth mapping: the first is waiting
+	 * for its products, the second is where a mapping is prepared for the next invoice of that vendor.
+	 * The one not imported comes first, with its state.
 	 *
 	 * @return void
 	 */
-	public function testAQueuedFlowAndAReceivedOneAreBothOffered()
+	public function testAFlowNotImportedYetComesFirstWithItsState()
 	{
-		$this->queueFlow(self::FLOW_QUEUED);
-		$this->receiveFlow(self::FLOW_RECEIVED);
+		$this->receiveFlow(self::FLOW_IMPORTED);
+		$this->receiveFlow(self::FLOW_WAITING, Document::PROCESSING_TO_VALIDATE);
 
 		$offered = $this->offeredFlows();
 
-		$this->assertArrayHasKey(self::FLOW_QUEUED, $offered, 'A flow waiting in the synchronization queue is not offered');
-		$this->assertArrayHasKey(self::FLOW_RECEIVED, $offered, 'A document already received is not offered');
-		$this->assertEquals(1, $offered[self::FLOW_QUEUED]['pending'], 'A queued flow is not reported as pending');
-		$this->assertEquals('PRODUCT_NOT_FOUND', $offered[self::FLOW_QUEUED]['reason'], 'A queued flow does not carry the reason it is waiting');
-		$this->assertEquals(0, $offered[self::FLOW_RECEIVED]['pending'], 'A received document is reported as pending');
-	}
-
-	/**
-	 * A flow that was received and then queued again is one flow: it is listed once, as the queued
-	 * one, since that is the state the user has something to do about.
-	 *
-	 * @return void
-	 */
-	public function testAFlowHeldByBothSourcesIsOfferedOnceAsQueued()
-	{
-		$this->queueFlow(self::FLOW_BOTH);
-		$this->receiveFlow(self::FLOW_BOTH);
-
-		$offered = $this->offeredFlows();
-
-		$this->assertArrayHasKey(self::FLOW_BOTH, $offered, 'The flow held by both sources is not offered');
-		$this->assertEquals(1, $offered[self::FLOW_BOTH]['pending'], 'The flow held by both sources is not reported as pending');
+		$this->assertArrayHasKey(self::FLOW_WAITING, $offered, 'A flow not imported yet is not offered');
+		$this->assertArrayHasKey(self::FLOW_IMPORTED, $offered, 'A flow already imported is not offered');
+		$this->assertEquals(1, $offered[self::FLOW_WAITING]['pending'], 'A flow not imported yet is not reported as pending');
+		$this->assertEquals('EInvoiceProcessingToValidate', $offered[self::FLOW_WAITING]['reason'], 'A flow not imported yet does not carry its state');
+		$this->assertEquals(0, $offered[self::FLOW_IMPORTED]['pending'], 'A flow already imported is reported as pending');
+		$order = array_keys($offered);
+		$this->assertLessThan(array_search(self::FLOW_IMPORTED, $order, true), array_search(self::FLOW_WAITING, $order, true), 'A flow not imported yet is not offered first');
 	}
 
 	/**
@@ -182,7 +137,7 @@ class IncomingFlowChoicesTest extends CommonClassTest
 	 */
 	public function testADocumentWeSentIsNotOffered()
 	{
-		$this->receiveFlow(self::FLOW_OUTGOING, 'Out');
+		$this->receiveFlow(self::FLOW_OUTGOING, Document::PROCESSING_TO_VALIDATE, 'Out');
 
 		$this->assertArrayNotHasKey(self::FLOW_OUTGOING, $this->offeredFlows(), 'A document we sent is offered to the product mapping');
 	}

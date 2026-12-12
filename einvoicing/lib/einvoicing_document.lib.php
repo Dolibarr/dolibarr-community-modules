@@ -47,6 +47,14 @@ function documentPrepareHead($object)
 	$head[$h][2] = 'card';
 	$h++;
 
+	// A received supplier invoice waiting in the reception journal: what the import would do with it
+	if (method_exists($object, 'isWaitingReceivedInvoice') && $object->isWaitingReceivedInvoice()) {
+		$head[$h][0] = dol_buildpath("/einvoicing/document_flow.php", 1) . '?id=' . $object->id;
+		$head[$h][1] = $langs->trans("EInvoiceReceivedFlow");
+		$head[$h][2] = 'flow';
+		$h++;
+	}
+
 	if ($showtabofpagecontact) {
 		$head[$h][0] = dol_buildpath("/einvoicing/document_contact.php", 1) . '?id=' . $object->id;
 		$head[$h][1] = $langs->trans("Contacts");

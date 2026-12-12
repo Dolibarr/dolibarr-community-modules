@@ -1,0 +1,159 @@
+/* Screen of a received invoice (document_flow.php). Colours come from the theme variables. */
+
+.page-document_flow .fichehalfright td.flowamount {
+	text-align: right;
+}
+
+/* Small icon buttons inside a cell or the banner, with a target large enough for a finger */
+.flowcellbtn {
+	background: none;
+	border: 0;
+	padding: 4px 6px;
+	min-width: 32px;
+	min-height: 32px;
+	cursor: pointer;
+	color: inherit;
+	border-radius: 3px;
+}
+.flowcellbtn:hover,
+.flowcellbtn:focus-visible {
+	background: var(--colorbacklinepairhover, rgba(0, 0, 0, 0.06));
+}
+.flowcellbtn:focus-visible {
+	outline: 2px solid var(--colortextlink, #0a1464);
+}
+.flowremembered {
+	color: var(--colortextlink, #0a1464);
+	padding: 0 6px;
+}
+
+/* Bar of the actions on the lines picked */
+.flowmassbar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 8px;
+	margin-bottom: 6px;
+	border: 1px solid var(--colortopbordertitle1, #ccc);
+	border-radius: 3px;
+	background: var(--colorbacktitle1, #f4f4f4);
+}
+#flowlines tr.flowlinepicked td {
+	background: var(--colorbacklinepairhover, #eef);
+}
+#flowlines tr.flowline {
+	cursor: default;
+}
+
+/* A cell saving its new value */
+.flowproductcell.flowsaving {
+	opacity: 0.5;
+	pointer-events: none;
+}
+
+/* Dialogs: cancel on the left, the action on the right */
+.flowdialog {
+	border: 1px solid var(--colortopbordertitle1, #ccc);
+	border-radius: 3px;
+	padding: 16px 20px;
+	min-width: 520px;
+	max-width: 90vw;
+}
+.flowdialog::backdrop {
+	background: rgba(0, 0, 0, 0.3);
+}
+.flowdialogtitle {
+	font-size: 1.1em;
+	font-weight: bold;
+	padding-bottom: 8px;
+}
+.flowdialogbuttons {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	padding-top: 16px;
+}
+.flowremember {
+	display: block;
+	padding-top: 12px;
+}
+.flowcandidates {
+	list-style: none;
+	margin: 0 0 8px 0;
+	padding: 0;
+}
+.flowcandidates li {
+	padding: 6px 0;
+	border-bottom: 1px solid var(--colortopbordertitle1, #eee);
+}
+
+/* Search list of a product or a thirdparty */
+.flowpicker {
+	position: relative;
+	display: inline-block;
+}
+.flowpickerlist {
+	position: absolute;
+	z-index: 1000;
+	left: 0;
+	right: 0;
+	min-width: 300px;
+	max-height: 260px;
+	overflow-y: auto;
+	margin: 2px 0 0 0;
+	padding: 0;
+	list-style: none;
+	background: var(--colorbackbody, #fff);
+	border: 1px solid var(--colortopbordertitle1, #ccc);
+	border-radius: 3px;
+	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+.flowpickerlist li {
+	padding: 6px 8px;
+	cursor: pointer;
+}
+.flowpickerlist li[aria-selected="true"],
+.flowpickerlist li:hover {
+	background: var(--colorbacklinepairhover, #eef);
+}
+.flowpickerlist li[aria-disabled="true"] {
+	cursor: not-allowed;
+	opacity: 0.55;
+}
+.flowpickerlist li.flowpickerempty {
+	cursor: default;
+}
+
+/* Message after a saved change, with a way back */
+.flowtoast {
+	position: fixed;
+	left: 50%;
+	bottom: 24px;
+	transform: translateX(-50%);
+	z-index: 2000;
+	display: flex;
+	gap: 16px;
+	align-items: center;
+	padding: 10px 16px;
+	border-radius: 3px;
+	background: #333;
+	color: #fff;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.flowtoast.flowtoasterror {
+	background: #8b1f1f;
+}
+.flowtoast button {
+	background: none;
+	border: 0;
+	color: #fff;
+	text-decoration: underline;
+	cursor: pointer;
+	padding: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.flowtoast {
+		transition: opacity 0.2s;
+	}
+}

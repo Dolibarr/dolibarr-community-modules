@@ -399,20 +399,6 @@ if ($action == 'confirm_sync' && !$isSlaveEntity && $permissiontoadd && getDolGl
 				$syncfromdate = 0;
 			}
 		}
-
-		// After a synchronization, remind the operator of the flows still queued for a manual action:
-		// they are errors to resolve, and are easy to miss once the run reports only its success count.
-		if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE')) {
-			$nbpendingqueue = 0;
-			$resqlpendingqueue = $db->query("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."einvoicing_sync_pending WHERE entity IN (".getEntity('einvoicing').") AND status = 0");	// 0 = STATUS_PENDING
-			if ($resqlpendingqueue) {
-				$objpendingqueue = $db->fetch_object($resqlpendingqueue);
-				$nbpendingqueue = (int) $objpendingqueue->nb;
-			}
-			if ($nbpendingqueue > 0) {
-				setEventMessages($langs->trans("EInvoiceSyncPendingRemindAfterSync", $nbpendingqueue).' <a href="'.dol_buildpath('/einvoicing/sync_pending_list.php', 1).'">'.$langs->trans("EInvoiceSyncPending").'</a>', null, 'warnings');
-			}
-		}
 	} else {
 		setEventMessages($langs->trans("NoPDPProviderConfigured"), null, 'errors');
 	}
@@ -776,21 +762,6 @@ if (!$isSlaveEntity && getDolGlobalString('EINVOICING_SHOW_MAPPING_TOOL_ON_VENDO
 	$newcardbutton .= dolGetButtonTitle($langs->trans('MapEInvoiceProducts'), '', 'fa fa-link', dol_buildpath('/einvoicing/product_mapping.php', 1), '', $permissiontoadd);
 }
 
-// Link to the manual-action queue (error management): the flows a synchronization could not import
-// because they need a manual action (missing product/thirdparty, supplier invoice with a different
-// amount) are listed there. Shown only when the queue is enabled, with the number still pending so a
-// blocked flow is not missed from this screen.
-if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE')) {
-	$nbpendingqueue = 0;
-	$resqlpendingqueue = $db->query("SELECT COUNT(*) as nb FROM ".MAIN_DB_PREFIX."einvoicing_sync_pending WHERE entity IN (".getEntity('einvoicing').") AND status = 0");	// 0 = STATUS_PENDING
-	if ($resqlpendingqueue) {
-		$objpendingqueue = $db->fetch_object($resqlpendingqueue);
-		$nbpendingqueue = (int) $objpendingqueue->nb;
-	}
-	$labelpendingqueue = $langs->trans('EInvoiceSyncPending').($nbpendingqueue > 0 ? ' ('.$nbpendingqueue.')' : '');
-	$newcardbutton .= dolGetButtonTitle($labelpendingqueue, '', 'fa fa-hourglass-half', dol_buildpath('/einvoicing/sync_pending_list.php', 1), '', 1);
-}
-
 $providershort = '';
 if ($provider) {
 	$providershort = preg_replace('/ViaPartner$/', '', (string) $provider->providerName);
@@ -798,6 +769,16 @@ if ($provider) {
 }
 
 print_barre_liste($title, $page, $_SERVER["PHP_SELF"], $param, $sortfield, $sortorder, $massactionbutton, $num, $nbtotalofrecords, $object->picto, 0, $newcardbutton, '', $limit, 0, 0, 1);
+
+// Received supplier invoices waiting for a user (reception mode 'validate'): said above the list, with
+// the filter that shows them, so they are not left behind.
+if ($provider && $provider->receptionWaitsForValidation() && ($search['processing_status'] ?? '') != Document::PROCESSING_TO_VALIDATE) {
+	$nbtovalidate = Document::countFlowsToValidate($db);
+	if ($nbtovalidate > 0) {
+		print '<div class="info">'.$langs->trans("EInvoiceFlowsToValidate", $nbtovalidate);
+		print ' <a href="'.$_SERVER["PHP_SELF"].'?search_processing_status='.Document::PROCESSING_TO_VALIDATE.'">'.$langs->trans("EInvoiceShowFlowsToValidate").'</a></div>';
+	}
+}
 
 // Add code for pre mass action (confirmation or email presend form)
 $topicmail = "SendDocumentRef";
@@ -869,7 +850,7 @@ if ($resLastsyncinfosql) {
 	$obj = $db->fetch_object($resLastsyncinfosql);
 	if ($obj) {
 		$last_sync_db = $db->jdate($obj->updatedat);
-		$last_sync_info .= " ". $langs->trans("lastSyncedFlow") . ': ' . $obj->flow_id . ' &nbsp; &nbsp; '.img_picto('', 'calendar').' ' . dol_print_date($last_sync_db, 'dayhour', 'tzuserrel');
+		$last_sync_info .= " ". $langs->trans("lastSyncedFlow") . ': ' . dol_escape_htmltag((string) $obj->flow_id) . ' &nbsp; &nbsp; '.img_picto('', 'calendar').' ' . dol_print_date($last_sync_db, 'dayhour', 'tzuserrel');
 	} else {
 		$last_sync_db = 0;
 		$last_sync_info = $langs->trans("NoSyncYet");
@@ -1444,7 +1425,8 @@ while ($i < $imaxinloop) {
 			if (!empty($arrayfields['t.'.$key]['checked'])) {
 				print '<td'.($cssforfield ? ' class="'.$cssforfield.((preg_match('/tdoverflow/', $cssforfield) && !in_array($val['type'], array('ip', 'url')) && !is_numeric($object->$key)) ? ' classfortooltip' : '').'"' : '');
 				if (preg_match('/tdoverflow/', $cssforfield) && !in_array($val['type'], array('ip', 'url')) && !is_numeric($object->$key) && !in_array($key, array('ref'))) {
-					print ' title="'.dol_escape_htmltag((string) $object->$key).'"';
+					// Read as HTML by the tooltip: escaped twice so the value shows as text
+					print ' title="'.dol_escape_htmltag(dol_escape_htmltag((string) $object->$key)).'"';
 				}
 				print '>';
 				if ($key == 'flow_direction') {
@@ -1458,6 +1440,11 @@ while ($i < $imaxinloop) {
 					print img_picto($label, $picto, 'class="paddingrightonly"');
 					print $label;
 					print '</span>';
+				} elseif ($key == 'processing_status') {
+					print Document::processingStatusBadge((string) $object->processing_status, (string) $object->processing_message);
+				} elseif ($key == 'flow_id' && $object->isWaitingReceivedInvoice()) {
+					// A received invoice not imported yet opens on the screen of the flow, where it can be imported
+					print '<a href="'.dol_buildpath('/einvoicing/document_flow.php', 1).'?id='.((int) $object->id).'">'.dol_escape_htmltag((string) $object->flow_id).'</a>';
 				} elseif ($key == 'flow_type') {
 					$flowType = (string) $object->flow_type;
 					$valLabel = $val['arrayofkeyval'][$flowType] ?? ($flowType !== '' ? $langs->trans($flowType) : '');

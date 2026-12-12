@@ -281,6 +281,27 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->cssClass = 'minwidth500';
 	$item->fieldParams['warningifon'] = 1;
 
+	// Setup conf to choose whether the received supplier invoices are imported by the synchronization or
+	// wait for a user. Automatic by default, as it always was. Only for the access points whose
+	// synchronization keeps a reception journal.
+	$receptionProvider = getDolGlobalString('EINVOICING_PDP') ? (new PDPProviderManager($db))->getProvider(getDolGlobalString('EINVOICING_PDP')) : null;
+	if (is_object($receptionProvider) && $receptionProvider->supportsReceptionJournal()) {
+		$item = $formSetup->newItem('EINVOICING_RECEPTION_MODE')->setAsSelect(array(
+			'auto' => $langs->transnoentities('EInvoiceReceptionModeAuto'),
+			'validate' => $langs->transnoentities('EInvoiceReceptionModeValidate'),
+		));
+		$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_MODE_HELP');
+		$item->defaultFieldValue = 'auto';
+		$item->cssClass = 'minwidth500';
+	}
+
+	// Setup conf to go on with the other flows when the processing of one fails. Off by default: a run
+	// used to stop on the first business error, and keeps doing so unless asked.
+	$item = $formSetup->newItem('EINVOICING_RECEPTION_CONTINUE_ON_ERROR')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_RECEPTION_CONTINUE_ON_ERROR_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+
 	// Setup conf to to enable a limit of flows to synchronize per one synchronization call
 	/* This option is useless, should be always on. Disabling it is possible by editing hidden cosntant
 	$item = $formSetup->newItem('EINVOICING_FLOWS_SYNC_CALL_LIMIT')->setAsYesNo();
@@ -315,14 +336,11 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->cssClass = 'minwidth500';
 
 
-	// Experimental options
-	// EINVOICING_ENABLE_MANUAL_ACTION_QUEUE: This option log import blocked flow with the action to do so we can do it manually later.
-	// Risk: unblocking action in a different order may result in undesirable side effects.
-
-	// Activate postponeflow
+	// Experimental option, for an access point without the reception journal (Esalink)
 	// EINVOICING_ENABLE_POSTPONE_FLOWS: This option postpone flow with the action to do so we can do it manually later.
 	// Risk: very dangerous. continuing to process flows means changing the cursor, and when a new record is save, we lost
 	// all postpone flow that were discarded.
+	// With the reception journal, a flow is stored before it is processed: EINVOICING_RECEPTION_CONTINUE_ON_ERROR goes on with the others instead.
 } elseif (preg_match('/set_(.*)/', $action, $reg)) {
 	$code = $reg[1];
 	$value = (GETPOST($code) ? GETPOST($code) : 1);
@@ -372,6 +390,13 @@ $einvoicing = new EInvoicing($db);
 
 //$stringwarning = pdpShowWarning($einvoicing);
 //print $stringwarning;
+
+// A flow recorded twice keeps the unique key of the reception journal from being created
+dol_include_once('/einvoicing/class/document.class.php');
+$duplicateFlows = Document::fetchDuplicateFlowRecords($db);
+if (!empty($duplicateFlows)) {
+	print '<div class="warning">'.$langs->transnoentitiesnoconv("EInvoiceDuplicateFlowRecords", (string) count($duplicateFlows), dol_escape_htmltag(implode(', ', array_slice(array_keys($duplicateFlows), 0, 10)).(count($duplicateFlows) > 10 ? ', ...' : ''))).'</div>';
+}
 
 print '<form name="options" action="'.$_SERVER["PHP_SELF"].'" method="POST">';
 print '<input type="hidden" name="token" value="'.newToken().'">';
