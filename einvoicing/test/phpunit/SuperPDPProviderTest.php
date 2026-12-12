@@ -55,8 +55,9 @@ if (empty($user->id)) {
 $conf->global->MAIN_DISABLE_ALL_MAILS = 1;
 
 /**
- * SuperPDP provider answering from memory: the search returns the given flows once, and syncFlow()
- * books each of them the way the real import does (a document row linked to its element).
+ * SuperPDP provider answering from memory: the search returns the given flows once, their documents
+ * are collected without asking the access point, and syncFlow() books each of them the way the real
+ * import does (the journal row of the flow linked to its element).
  */
 class SuperPDPProviderTestFake extends SuperPDPProvider
 {
@@ -82,21 +83,48 @@ class SuperPDPProviderTestFake extends SuperPDPProvider
 	}
 
 	/**
+	 * No document is asked to the access point: the flow is described by its listing only.
+	 *
+	 * @param	string	$flowId 		Flow id
+	 * @param	string	$docType 		Document type
+	 * @param	string	$callType		Call type
+	 * @return	array{status_code:int,response:null|string|array<string,mixed>,errorCode?:string,errorMessage?:string,id?:int,call_id?:string}	Not found
+	 */
+	protected function fetchFlowDataFromApi($flowId, $docType, $callType = '')
+	{
+		return array('status_code' => 404, 'response' => null);
+	}
+
+	/**
+	 * The documents of a flow count as collected, so the flow is processed in the same run.
+	 *
+	 * @param	string	$flowId			Flow id
+	 * @param	string	$flowType		Flow type
+	 * @param	string	$flowDirection	'In' or 'Out'
+	 * @return	bool					Always true
+	 */
+	protected function collectFlowDocuments($flowId, $flowType, $flowDirection)
+	{
+		return true;
+	}
+
+	/**
 	 * @param	string		$flowId		Flow id
 	 * @param	string|null	$call_id	Call id
 	 * @return	array{res:int<-1,1>, message:string, postponeflow?:int, actioncode?:string|null, actionurl?:string|null, action?:string|null, actiondata?:array<string,mixed>, businessmessage?:string}	Status, as the real syncFlow() returns it
 	 */
 	public function syncFlow($flowId, $call_id = null)
 	{
-		global $conf, $user;
+		global $conf;
 
 		$elementId = (int) $this->fakeElementIds[$flowId];
-		$sql = "INSERT INTO " . MAIN_DB_PREFIX . "einvoicing_document";
-		$sql .= " (entity, provider, flow_id, flow_direction, flow_type, status, submittedat, date_creation, fk_user_creat, fk_element_type, fk_element_id)";
-		$sql .= " VALUES (" . ((int) $conf->entity) . ", 'SUPERPDP', '" . $this->db->escape($flowId) . "', 'In', 'SupplierInvoice', 0,";
-		$sql .= " '" . $this->db->idate(dol_now()) . "', '" . $this->db->idate(dol_now()) . "', " . ((int) $user->id) . ",";
-		$sql .= ($elementId > 0 ? " 'invoice_supplier', " . $elementId : " NULL, NULL") . ")";
-		$this->db->query($sql);
+		if ($elementId > 0) {
+			// The collect recorded the flow in the journal: the import links that row to the invoice
+			$sql = "UPDATE " . MAIN_DB_PREFIX . "einvoicing_document";
+			$sql .= " SET fk_element_type = 'invoice_supplier', fk_element_id = " . $elementId;
+			$sql .= " WHERE entity = " . ((int) $conf->entity) . " AND flow_id = '" . $this->db->escape($flowId) . "'";
+			$this->db->query($sql);
+		}
 
 		return array('res' => ($elementId > 0 ? 1 : 0), 'message' => '');
 	}
@@ -123,6 +151,9 @@ class SuperPDPProviderTest extends CommonClassTest
 
 		$savedQueue = getDolGlobalString('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE');
 		$conf->global->EINVOICING_ENABLE_MANUAL_ACTION_QUEUE = 1;
+		// The flows are imported in the same run, not left in the reception journal to validate
+		$savedMode = $conf->global->EINVOICING_RECEPTION_MODE ?? null;
+		unset($conf->global->EINVOICING_RECEPTION_MODE);
 		$invoiceFlow = 'q1288-inv-' . uniqid();
 		$statusFlow = 'q1288-lc-' . uniqid();
 		$invoiceId = 987654321;
@@ -147,6 +178,9 @@ class SuperPDPProviderTest extends CommonClassTest
 			}
 		} finally {
 			$conf->global->EINVOICING_ENABLE_MANUAL_ACTION_QUEUE = $savedQueue;
+			if ($savedMode !== null) {
+				$conf->global->EINVOICING_RECEPTION_MODE = $savedMode;
+			}
 			foreach (array('einvoicing_document', 'einvoicing_sync_pending') as $table) {
 				$db->query("DELETE FROM " . MAIN_DB_PREFIX . $table . " WHERE flow_id IN ('" . $db->escape($invoiceFlow) . "', '" . $db->escape($statusFlow) . "')");
 			}
