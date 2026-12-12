@@ -1,0 +1,90 @@
+---
+# PHPUnit suite of the dolisecure module, on the same model as module_einvoicing_phpunit.yml:
+# a fresh Dolibarr instance with its demo database, the module symlinked into htdocs/custom
+# and activated, then each test file run in its own process.
+name: module_dolisecure_phpunit
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'dolisecure/**'
+      - '.github/scripts/activate-dolisecure.php'
+      - '.github/actions/dolibarr-instance/**'
+      - '.github/workflows/module_dolisecure_phpunit.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'dolisecure/**'
+      - '.github/scripts/activate-dolisecure.php'
+      - '.github/actions/dolibarr-instance/**'
+      - '.github/workflows/module_dolisecure_phpunit.yml'
+
+  workflow_dispatch:
+
+concurrency:
+  group: dolisecure-phpunit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phpunit:
+    name: PHPUnit on Dolibarr 24.0.0
+    runs-on: ubuntu-latest
+
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: dolibarr
+          MARIADB_DATABASE: dolibarr
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: A Dolibarr 24.0.0 to run against
+        id: instance
+        uses: ./.github/actions/dolibarr-instance
+        with:
+          dolibarr: 24.0.0
+          php: "8.4"
+
+      - name: Deploy and activate the module
+        # A symlink in htdocs/custom, which is what dolibarr_main_document_root_alt points at.
+        # Activating twice on purpose: the sql/ files are replayed at every activation, and a
+        # replay that fails is a module that cannot be turned off and on again.
+        run: |
+          ln -sfn "${GITHUB_WORKSPACE}/dolisecure" "${{ steps.instance.outputs.htdocs }}/custom/dolisecure"
+          php .github/scripts/activate-dolisecure.php
+          php .github/scripts/activate-dolisecure.php
+
+      - name: Run the test files, one by one
+        # One process per file, the way the module is tested on a bench: a fatal in one file
+        # then takes that file down and not the whole suite.
+        run: |
+          failed=""
+          passed=0
+          for file in dolisecure/test/phpunit/*Test.php; do
+            name=$(basename "$file")
+            echo "::group::$name"
+            if phpunit --no-configuration --testdox "$file"; then
+              passed=$((passed + 1))
+            else
+              failed="$failed $name"
+            fi
+            echo "::endgroup::"
+          done
+          echo "$passed file(s) passed"
+          if [ -n "$failed" ]; then
+            echo "::error::Failed test files:$failed"
+            exit 1
+          fi
