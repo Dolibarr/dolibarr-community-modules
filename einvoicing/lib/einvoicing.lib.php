@@ -951,8 +951,8 @@ function einvoicingSellerTaxRegistrations($seller, $buyerCountryCode = '')
 
 		// E-reporting of an international sale (flux 10, G2.33 / G1.102) requires the seller VAT
 		// number, which a franchise seller may hold. A domestic document is left as it was (issue #1351).
-		$vatNumber = trim((string) ($seller->tva_intra ?? ''));
-		$sellerCountryCode = (string) ($seller->country_code ?? '');
+		$vatNumber = trim((string) $seller->tva_intra);
+		$sellerCountryCode = (string) $seller->country_code;
 		if ($vatNumber !== '' && $buyerCountryCode !== '' && $sellerCountryCode !== '' && $buyerCountryCode !== $sellerCountryCode) {
 			array_unshift($registrations, array('type' => 'VA', 'value' => $vatNumber));
 		}
