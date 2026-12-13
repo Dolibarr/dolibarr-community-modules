@@ -1689,12 +1689,14 @@ function einvoicingSafeMessageHtml($stringtoescape)
 	// escaped at its source is not encoded twice; no real <br> remains at that point anyway.
 	$protected = preg_replace('/<br\b[^>]*>/i', '__EINVKEEPBR__', $stringtoescape);
 	$protected = str_replace(array('<b>', '</b>'), array('__EINVKEEPB__', '__EINVKEEPENDB__'), $protected);
+	// Dolibarr 21 protects &lt; and &gt; but not &amp; from htmlentities(): keep it ourselves, as v22+ does.
+	$protected = str_ireplace('&amp;', '__EINVKEEPAMP__', $protected);
 
 	$escaped = dol_escape_htmltag($protected, 0, 0, 'br', 0, 1);
 
 	return str_replace(
-		array('__EINVKEEPBR__', '__EINVKEEPB__', '__EINVKEEPENDB__'),
-		array('<br>', '<b>', '</b>'),
+		array('__EINVKEEPBR__', '__EINVKEEPB__', '__EINVKEEPENDB__', '__EINVKEEPAMP__'),
+		array('<br>', '<b>', '</b>', '&amp;'),
 		$escaped
 	);
 }
