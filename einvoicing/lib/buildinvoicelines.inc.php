@@ -130,7 +130,6 @@ if ($object->thirdparty->tva_assuj && empty($object->thirdparty->tva_intra)) {
 }
 
 // Seller identifiers (mysoc)
-$sellerTaxRegistrations = einvoicingSellerTaxRegistrations($mysoc);
 $myidprof          = idprof($mysoc);
 $mySchemeIdProf    = $this->getIEC6523Code($mysoc->country_code);
 // BT-29, whose scheme EINVOICING_PARTY_IDENTIFIER_SCHEME decides. An empty scheme or an empty value
@@ -207,6 +206,7 @@ if (!empty($billingContactIds) && $object->fetch_contact($billingContactIds[0]) 
 if (!($buyerParty instanceof Societe)) {
 	throw new \RuntimeException('einvoicing: invoice thirdparty is not a valid Societe (invoice id=' . $object->id . ')');
 }
+$sellerTaxRegistrations = einvoicingSellerTaxRegistrations($mysoc, (string) $buyerParty->country_code);
 // BT-45, the trading name of the buyer: Dolibarr keeps it on the third party as name_alias,
 // labelled "Alias name (commercial, trademark, ...)". A term that only repeats the name of the
 // party says nothing, and the norm asks for it only when it differs (issue #847).
@@ -1226,8 +1226,8 @@ $invoiceData = [
 	'sellerGlobalIds'           => $sellerGlobalIds,
 	'sellerChorusSiret'         => $sellerChorusSiret,
 	// BT-31 or BT-32, whichever the VAT regime of the seller calls for - see
-	// einvoicingSellerTaxRegistrations(). A seller that does not charge VAT has no BT-31 to declare and
-	// must still identify itself, or every exempt line trips BR-E-02 (issue #560).
+	// einvoicingSellerTaxRegistrations(). A seller that does not charge VAT must still identify itself,
+	// or every exempt line trips BR-E-02 (issue #560).
 	'sellerTaxRegistations'     => $sellerTaxRegistrations,
 	'sellervatnumber'           => $sellerVatNumber,
 
