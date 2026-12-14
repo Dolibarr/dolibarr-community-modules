@@ -144,13 +144,13 @@ $protocol = null;
 
 if (!empty($flowid)) {
 	if (!getDolGlobalString('EINVOICING_PDP')) {
-		$loaderror = $langs->trans("NoPDPDefined");
+		$loaderror = $langs->transnoentities("NoPDPDefined");
 	} else {
 		$providerManager = new PDPProviderManager($db);
 		$provider = $providerManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
 
 		if (!is_object($provider)) {
-			$loaderror = $langs->trans("FailedToGetProvider", getDolGlobalString('EINVOICING_PDP'));
+			$loaderror = $langs->transnoentities("FailedToGetProvider", getDolGlobalString('EINVOICING_PDP'));
 		} else {
 			// Read the flow the way the synchronization does (Converted, then Original, then ReadableView),
 			// or a flow it imports stays unreadable here, e.g. on a CLIENT_NOT_CONFIGURED account (#1230).
@@ -158,7 +158,7 @@ if (!empty($flowid)) {
 			try {
 				$xmlData = (string) $provider->fetchFlowXml($flowid, false);
 			} catch (Exception $e) {
-				$loaderror = $langs->trans("FailedToGetFlowContent", $flowid).' - '.$e->getMessage();
+				$loaderror = $langs->transnoentities("FailedToGetFlowContent", $flowid).' - '.$e->getMessage();
 			}
 
 			if (empty($loaderror)) {
@@ -167,13 +167,13 @@ if (!empty($flowid)) {
 				$protocol = empty($detectedProtocol) ? null : $protocolManager->getProtocol($detectedProtocol);
 
 				if (!is_object($protocol)) {
-					$loaderror = $langs->trans("FailedToDetectProtocolOfFlow", $flowid);
+					$loaderror = $langs->transnoentities("FailedToDetectProtocolOfFlow", $flowid);
 				} else {
 					try {
 						$parsedHeader = $protocol->parseInvoiceHeader($xmlData);
 						$parsedLines = $protocol->parseInvoiceLines($xmlData);
 					} catch (Exception $e) {
-						$loaderror = $langs->trans("FailedToParseFlowContent", $flowid).' - '.$e->getMessage();
+						$loaderror = $langs->transnoentities("FailedToParseFlowContent", $flowid).' - '.$e->getMessage();
 					}
 				}
 			}
@@ -245,7 +245,8 @@ if ($action == 'savemapping' && $permissiontoadd && !empty($parsedLines) && $soc
 
 			if ($resultbuyprice < 0) {
 				$nberror++;
-				setEventMessages($langs->trans("FailedToMapProduct", $reffourn).' - '.$productFourn->error, null, 'errors');
+				// The vendor reference comes from the received document: escaped before display
+				setEventMessages($langs->transnoentities("FailedToMapProduct", dol_escape_htmltag($reffourn)).' - '.dol_escape_htmltag($productFourn->error), null, 'errors');
 			} else {
 				$nbdone++;
 			}
@@ -373,7 +374,8 @@ if ($socidfromdocument > 0) {
 print '<br>';
 
 if ($loaderror) {
-	setEventMessages($loaderror, null, 'errors');
+	// Flow id, platform answer and parser message are external data
+	setEventMessages(dol_escape_htmltag($loaderror), null, 'errors');
 	print '<div class="error">'.dol_escape_htmltag($loaderror).'</div>';
 }
 
