@@ -1498,7 +1498,7 @@ abstract class AbstractPDPProvider
 
 		if (!empty($res['created']) && $invoice->id > 0) {
 			$langs->load('einvoicing@einvoicing');
-			$label = "EINVOICING - " . $langs->transnoentitiesnoconv('EInvoicingEventImportLabel', (string) $invoice->ref_client);
+			$label = "EINVOICING - " . $langs->transnoentitiesnoconv('EInvoicingEventImportLabel', (string) $invoice->ref_customer);
 			$message = $langs->transnoentitiesnoconv('EInvoicingEventImportNote', (string) $document->flow_id, $this->name, einvoicingModuleStamp());
 			if ($this->addEvent('IMPORT', $label, $message, $invoice) < 0) {
 				dol_syslog(__METHOD__ . " Failed to log the import event of customer invoice " . $invoice->id, LOG_WARNING);

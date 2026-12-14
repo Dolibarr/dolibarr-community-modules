@@ -58,6 +58,84 @@ class SelfBilledImportTest extends CommonClassTest
 	/** @var string	SIREN of the buyer who issues the documents */
 	const BUYER_SIREN = '999777663';
 
+	/**
+	 * A self-billed invoice (BT-3 389): the milk buyer bills, under a billing mandate, the milk a dairy farm
+	 * delivered in a month. The SELLER is the farm, the company of the Dolibarr that receives it; the BUYER
+	 * wrote the document. SELLER_SIREN, SELLER_VAT, BUYER_SIREN, DOCNO, TYPECODE and REFDOCS are set by document().
+	 * 10 000 L at 0.45 (5.5 %) less an interprofession fee of 30.00 (5.5 %): 4 470.00 + 245.85 = 4 715.85.
+	 */
+	const FIXTURE = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100" xmlns:qdt="urn:un:unece:uncefact:data:standard:QualifiedDataType:100">
+	<rsm:ExchangedDocumentContext>
+		<ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>B1</ram:ID></ram:BusinessProcessSpecifiedDocumentContextParameter>
+		<ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:cen.eu:en16931:2017</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter>
+	</rsm:ExchangedDocumentContext>
+	<rsm:ExchangedDocument>
+		<ram:ID>DOCNO</ram:ID>
+		<ram:TypeCode>TYPECODE</ram:TypeCode>
+		<ram:IssueDateTime><udt:DateTimeString format="102">20261130</udt:DateTimeString></ram:IssueDateTime>
+	</rsm:ExchangedDocument>
+	<rsm:SupplyChainTradeTransaction>
+		<ram:IncludedSupplyChainTradeLineItem>
+			<ram:AssociatedDocumentLineDocument><ram:LineID>1</ram:LineID></ram:AssociatedDocumentLineDocument>
+			<ram:SpecifiedTradeProduct>
+				<ram:SellerAssignedID>EINV1080-MILK</ram:SellerAssignedID>
+				<ram:Name>Lait cru collecté - novembre 2026</ram:Name>
+			</ram:SpecifiedTradeProduct>
+			<ram:SpecifiedLineTradeAgreement>
+				<ram:NetPriceProductTradePrice><ram:ChargeAmount>0.45</ram:ChargeAmount></ram:NetPriceProductTradePrice>
+			</ram:SpecifiedLineTradeAgreement>
+			<ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="LTR">10000</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
+			<ram:SpecifiedLineTradeSettlement>
+				<ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>5.5</ram:RateApplicablePercent></ram:ApplicableTradeTax>
+				<ram:BillingSpecifiedPeriod>
+					<ram:StartDateTime><udt:DateTimeString format="102">20261101</udt:DateTimeString></ram:StartDateTime>
+					<ram:EndDateTime><udt:DateTimeString format="102">20261130</udt:DateTimeString></ram:EndDateTime>
+				</ram:BillingSpecifiedPeriod>
+				<ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>4500.00</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
+			</ram:SpecifiedLineTradeSettlement>
+		</ram:IncludedSupplyChainTradeLineItem>
+		<ram:ApplicableHeaderTradeAgreement>
+			<ram:SellerTradeParty>
+				<ram:Name>GAEC DU TEST</ram:Name>
+				<ram:SpecifiedLegalOrganization><ram:ID schemeID="0002">SELLER_SIREN</ram:ID></ram:SpecifiedLegalOrganization>
+				<ram:PostalTradeAddress><ram:PostcodeCode>79000</ram:PostcodeCode><ram:CityName>Niort</ram:CityName><ram:CountryID>FR</ram:CountryID></ram:PostalTradeAddress>
+				<ram:SpecifiedTaxRegistration><ram:ID schemeID="VA">SELLER_VAT</ram:ID></ram:SpecifiedTaxRegistration>
+			</ram:SellerTradeParty>
+			<ram:BuyerTradeParty>
+				<ram:Name>LAITERIE EINV1080</ram:Name>
+				<ram:SpecifiedLegalOrganization><ram:ID schemeID="0002">BUYER_SIREN</ram:ID></ram:SpecifiedLegalOrganization>
+				<ram:PostalTradeAddress><ram:PostcodeCode>86000</ram:PostcodeCode><ram:CityName>Poitiers</ram:CityName><ram:CountryID>FR</ram:CountryID></ram:PostalTradeAddress>
+			</ram:BuyerTradeParty>
+		</ram:ApplicableHeaderTradeAgreement>
+		<ram:ApplicableHeaderTradeDelivery/>
+		<ram:ApplicableHeaderTradeSettlement>
+			<ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>
+			<ram:ApplicableTradeTax>
+				<ram:CalculatedAmount>245.85</ram:CalculatedAmount><ram:TypeCode>VAT</ram:TypeCode><ram:BasisAmount>4470.00</ram:BasisAmount><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>5.5</ram:RateApplicablePercent>
+			</ram:ApplicableTradeTax>
+			<ram:SpecifiedTradeAllowanceCharge>
+				<ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator>
+				<ram:ActualAmount>30.00</ram:ActualAmount>
+				<ram:Reason>Cotisation interprofessionnelle</ram:Reason>
+				<ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>5.5</ram:RateApplicablePercent></ram:CategoryTradeTax>
+			</ram:SpecifiedTradeAllowanceCharge>
+			<ram:SpecifiedTradePaymentTerms><ram:DueDateDateTime><udt:DateTimeString format="102">20261215</udt:DateTimeString></ram:DueDateDateTime></ram:SpecifiedTradePaymentTerms>
+			<ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+				<ram:LineTotalAmount>4500.00</ram:LineTotalAmount>
+				<ram:AllowanceTotalAmount>30.00</ram:AllowanceTotalAmount>
+				<ram:TaxBasisTotalAmount>4470.00</ram:TaxBasisTotalAmount>
+				<ram:TaxTotalAmount currencyID="EUR">245.85</ram:TaxTotalAmount>
+				<ram:GrandTotalAmount>4715.85</ram:GrandTotalAmount>
+				<ram:DuePayableAmount>4715.85</ram:DuePayableAmount>
+			</ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+			<!--REFDOCS-->
+		</ram:ApplicableHeaderTradeSettlement>
+	</rsm:SupplyChainTradeTransaction>
+</rsm:CrossIndustryInvoice>
+XML;
+
 	/** @var int[] Customer invoices created by a test */
 	private $createdInvoiceIds = array();
 
@@ -183,7 +261,7 @@ class SelfBilledImportTest extends CommonClassTest
 	{
 		global $mysoc;
 
-		$xml = (string) file_get_contents(__DIR__ . '/fixtures/received_documents/cii_self_billed_invoice.xml');
+		$xml = self::FIXTURE;
 		$refDocs = $refDoc === '' ? '' : '<ram:InvoiceReferencedDocument><ram:IssuerAssignedID>' . $refDoc . '</ram:IssuerAssignedID></ram:InvoiceReferencedDocument>';
 
 		return strtr($xml, array(
@@ -248,7 +326,7 @@ class SelfBilledImportTest extends CommonClassTest
 		$this->assertSame($socId, (int) $invoice->socid, 'the customer is the buyer who issued it');
 		$this->assertSame(Facture::TYPE_STANDARD, (int) $invoice->type);
 		$this->assertSame(Facture::STATUS_DRAFT, (int) $invoice->status, 'left to the user to accept');
-		$this->assertSame($docno, $invoice->ref_client, 'BT-1 is the customer reference');
+		$this->assertSame($docno, $invoice->ref_customer, 'BT-1 is the customer reference');
 		$this->assertEqualsWithDelta(4470.00, (float) $invoice->total_ht, 0.001);
 		$this->assertEqualsWithDelta(245.85, (float) $invoice->total_tva, 0.001);
 		$this->assertEqualsWithDelta(4715.85, (float) $invoice->total_ttc, 0.001, 'BT-112');
