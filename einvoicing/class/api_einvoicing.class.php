@@ -30,6 +30,7 @@
 
 use Luracast\Restler\RestException;
 
+require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';	// @phpstan-ignore requireOnce.fileNotFound (PHPStan takes DOL_DOCUMENT_ROOT from install/inc.php of the core, where it is '..')
 require_once __DIR__.'/einvoicing.class.php';
 require_once __DIR__.'/einvoicingsyncpending.class.php';
 require_once __DIR__.'/providers/PDPProviderManager.class.php';
@@ -174,6 +175,158 @@ class EInvoicingApi extends DolibarrApi
 		return $result;
 	}
 
+
+	/**
+	 * Get the e-invoice status of a customer invoice
+	 *
+	 * The status the customer invoice card shows: the last known status of the e-invoice, whether it was
+	 * generated and transmitted, whether it may still be sent, and the last lifecycle message received for it.
+	 * Nothing here calls the Access Point.
+	 *
+	 * @param	int		$id		ID of the customer invoice
+	 * @return	array<string,mixed>	E-invoice status of the invoice
+	 * @phan-return array{id:int,ref:string,element:string,managed:bool,status:array{code:int,label:string,stored_code:int},info:string,reason:array{code:string,label:string},flow_id:string,other_provider:string,file_generated:bool,transmitted:bool,ever_transmitted:bool,send_locked:bool,override_routing_id:string,ap_precheck:array{status:string,result:string},processing_rule:string,last_lifecycle_message:?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}}
+	 * @phpstan-return array{id:int,ref:string,element:string,managed:bool,status:array{code:int,label:string,stored_code:int},info:string,reason:array{code:string,label:string},flow_id:string,other_provider:string,file_generated:bool,transmitted:bool,ever_transmitted:bool,send_locked:bool,override_routing_id:string,ap_precheck:array{status:string,result:string},processing_rule:string,last_lifecycle_message:?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}}
+	 *
+	 * @url	GET invoices/{id}
+	 *
+	 * @throws	RestException	403		Not allowed
+	 * @throws	RestException	404		Invoice not found
+	 */
+	public function getInvoiceStatus($id)
+	{
+		$invoice = $this->fetchCustomerInvoice($id);
+
+		$status = $this->einvoicing->fetchLastknownInvoiceStatus((int) $invoice->id, (string) $invoice->ref);
+
+		$reasonCode = (string) ($status['reasonCode'] ?? '');
+		$lastMessage = $this->fetchLastLifecycleMessage((int) $invoice->id, $invoice->element);
+
+		return array(
+			'id' => (int) $invoice->id,
+			'ref' => (string) $invoice->ref,
+			'element' => (string) $invoice->element,
+			'managed' => $this->einvoicing->mustManageEInvoice($invoice),
+			'status' => array(
+				'code' => (int) $status['code'],
+				'label' => (string) $status['status'],
+				'stored_code' => (int) $status['storedcode'],
+			),
+			'info' => (string) $status['info'],
+			'reason' => array(
+				'code' => $reasonCode,
+				'label' => $lastMessage !== null ? $this->einvoicing->getReasonLabel($lastMessage['status_code'], $reasonCode) : $reasonCode,
+			),
+			'flow_id' => (string) $status['flow_id'],
+			'other_provider' => (string) $status['otherprovider'],
+			'file_generated' => !empty($status['file']),
+			'transmitted' => !empty($status['transmitted']),
+			'ever_transmitted' => !empty($status['everTransmitted']),
+			'send_locked' => $this->einvoicing->isSendLocked((int) $invoice->id, (string) $invoice->ref),
+			'override_routing_id' => (string) $status['override_routing_id'],
+			'ap_precheck' => array(
+				'status' => (string) $status['ap_precheck_status'],
+				'result' => (string) $status['ap_precheck_result'],
+			),
+			'processing_rule' => $this->einvoicing->getFlowProcessingRule((int) $invoice->id, (string) $invoice->element),
+			'last_lifecycle_message' => $lastMessage,
+		);
+	}
+
+
+	/**
+	 * Load a customer invoice the API user may read, with the same checks as the core route /invoices/{id}.
+	 *
+	 * @param	int		$id		ID of the customer invoice
+	 * @return	Facture
+	 *
+	 * @throws	RestException	403		Not allowed
+	 * @throws	RestException	404		Invoice not found
+	 */
+	private function fetchCustomerInvoice($id)
+	{
+		if (!DolibarrApiAccess::$user->hasRight('einvoicing', 'read') || !DolibarrApiAccess::$user->hasRight('facture', 'lire')) {
+			// @phan-suppress-next-line PhanTypeMismatchArgument (the PHPDoc of RestException types the code as a string on the older cores)
+			throw new RestException(403);	// @phpstan-ignore argument.type (the PHPDoc of RestException types the code as a string on the older cores, 18.0 among them)
+		}
+
+		$invoice = new Facture($this->db);
+		if ($invoice->fetch((int) $id) <= 0) {
+			// @phan-suppress-next-line PhanTypeMismatchArgument (same as above)
+			throw new RestException(404, 'Invoice not found');	// @phpstan-ignore argument.type (same as above)
+		}
+
+		if (!DolibarrApi::_checkAccessToResource('facture', $invoice->id)) {
+			// @phan-suppress-next-line PhanTypeMismatchArgument (same as above)
+			throw new RestException(403, 'Access not allowed for login '.DolibarrApiAccess::$user->login);	// @phpstan-ignore argument.type (same as above)
+		}
+
+		return $invoice;
+	}
+
+	/**
+	 * Last lifecycle message of an invoice.
+	 *
+	 * @param	int		$elementId		ID of the invoice
+	 * @param	string	$elementType	Element of the invoice ('facture')
+	 * @return	?array<string,mixed>	The message, null when there is none
+	 * @phan-return ?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}
+	 * @phpstan-return ?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}
+	 */
+	private function fetchLastLifecycleMessage($elementId, $elementType)
+	{
+		$sql = "SELECT rowid, flow_id, provider, direction, lc_status, lc_status_message, lc_validation_status, lc_validation_message,";
+		$sql .= " lc_reason_code, lc_recipient_roles, date_creation";
+		$sql .= " FROM ".$this->db->prefix()."einvoicing_lifecycle_msg";
+		$sql .= " WHERE element_type = '".$this->db->escape($elementType)."'";
+		$sql .= " AND element_id = ".((int) $elementId);
+		$sql .= " ORDER BY rowid DESC";
+		$sql .= $this->db->plimit(1);
+
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			dol_syslog(__METHOD__.' '.$this->db->lasterror(), LOG_ERR);
+			return null;
+		}
+		$obj = $this->db->fetch_object($resql);
+		$this->db->free($resql);
+
+		return $obj ? $this->formatLifecycleMessage($obj, $elementType) : null;
+	}
+
+	/**
+	 * Shape a row of llx_einvoicing_lifecycle_msg for the API.
+	 *
+	 * The label is built as the invoice card builds it: with the recipient roles, a 213 names the AP that rejected the invoice.
+	 *
+	 * @param	object	$obj			Row
+	 * @param	string	$elementType	Element of the invoice
+	 * @return	array<string,mixed>
+	 * @phan-return array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}
+	 * @phpstan-return array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}
+	 */
+	private function formatLifecycleMessage($obj, $elementType)
+	{
+		$statusCode = (int) $obj->lc_status;
+		$reasonCode = (string) $obj->lc_reason_code;
+
+		return array(
+			'id' => (int) $obj->rowid,
+			'date' => (int) $this->db->jdate($obj->date_creation),
+			'direction' => (string) $obj->direction,
+			'provider' => (string) $obj->provider,
+			'flow_id' => (string) $obj->flow_id,
+			'status_code' => $statusCode,
+			'status_label' => $this->einvoicing->getStatusLabel($statusCode, $elementType, (string) $obj->lc_recipient_roles),
+			'status_message' => (string) $obj->lc_status_message,
+			'reason_code' => $reasonCode,
+			'reason_label' => $this->einvoicing->getReasonLabel($statusCode, $reasonCode),
+			'recipient_roles' => (string) $obj->lc_recipient_roles,
+			// Only meaningful for a status we sent (direction OUT): Ok, Pending or Error at the Access Point
+			'validation_status' => (string) $obj->lc_validation_status,
+			'validation_message' => (string) $obj->lc_validation_message,
+		);
+	}
 
 	/**
 	 * Date of the most recent flow update received from the Access Point, for the current entity.
