@@ -258,7 +258,7 @@ class SelfBilledImportTest extends CommonClassTest
 
 		$einvoicing = new EInvoicing($db);
 		$status = $einvoicing->fetchLastknownInvoiceStatus((int) $invoice->id, (string) $invoice->ref);
-		$this->assertSame(EInvoicing::STATUS_IGNORE, (int) ($status['storedcode'] ?? $status['code']), 'never sent: the buyer already issued it');
+		$this->assertSame(EInvoicing::STATUS_SELF_BILLED, (int) ($status['storedcode'] ?? $status['code']), 'never sent: the buyer already issued it');
 
 		$again = $this->import($this->document($docno, '389'));
 		$this->assertSame((int) $invoice->id, (int) $again['res'], 'read again, it is found');

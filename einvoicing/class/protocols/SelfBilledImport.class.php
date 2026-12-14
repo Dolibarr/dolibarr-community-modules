@@ -28,8 +28,8 @@ require_once DOL_DOCUMENT_ROOT . '/compta/facture/class/facture.class.php';  // 
  * A self-billed document (BT-3 389, 501, 500, 471, 473, 261, 502: the list of BR-FR-21 and BR-FR-22) is
  * written by the BUYER on behalf of the seller. When one reaches this Dolibarr, this Dolibarr is the
  * seller: what it holds is a sale, imported here as a draft customer invoice of the buyer, never as a
- * supplier invoice. That invoice was already issued by the buyer, so its e-invoice is marked "Do not
- * sync": validating it must not send a duplicate. A document that cannot be imported is recorded with
+ * supplier invoice. That invoice was already issued by the buyer, so its e-invoice gets the status
+ * "Self-billed" (STATUS_SELF_BILLED), never generated nor sent: validating it must not send a duplicate. A document that cannot be imported is recorded with
  * the reason and the synchronization goes on with the flows behind it.
  *
  * @mixin CIIProtocol
@@ -176,7 +176,7 @@ trait SelfBilledImport
 
 		// Never sent: the buyer already issued it through its own access point
 		$einvoicing = new EInvoicing($db);
-		if ($einvoicing->setEInvoiceStatus($invoice, EInvoicing::STATUS_IGNORE, $langs->transnoentitiesnoconv('SelfBilledNotToSend')) < 0) {
+		if ($einvoicing->setEInvoiceStatus($invoice, EInvoicing::STATUS_SELF_BILLED, $langs->transnoentitiesnoconv('SelfBilledNotToSend')) < 0) {
 			return array('res' => -1, 'element' => 'facture', 'message' => 'Failed to mark the e-invoice of self-billed document ' . $ref . ' as not to send: ' . implode(', ', $einvoicing->errors));
 		}
 
