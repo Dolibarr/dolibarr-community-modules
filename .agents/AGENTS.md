@@ -1,6 +1,6 @@
 # AGENTS.md (English Version)
 
-AGENTS.md version: 2.2 (any modification of this file must increase this version number)
+AGENTS.md version: 2.7 (any modification of this file must increase this version number)
 
 ## Objective
 
@@ -23,7 +23,7 @@ Every modification must respect:
 - Separate page actions in the `/* Actions */` section of the PHP code and the rendering part in the `/* Views */` section
 - Never use PHP native curl functions to call a GET or POST URL, but use instead the Dolibarr function getURLContent()
 - Never use PHP native exec functions to call a CLI, but use instead the Dolibarr method Utils->executeCLI()
-- Never use PHP native functions when Dolibarr provides wrappers: time()→dol_now(), strtolower()→dol_strtolower(), strtoupper()→dol_strtoupper(), strlen()→dol_strlen(), mktime()→dol_mktime(), getdate()→dol_getdate(), strtotime()→dol_stringtotime(), ucfirst()→dol_ucfirst(), ucwords()→dol_ucwords(), substr()→dol_substr(), basename()→dol_basename()
+- Never use PHP native functions when Dolibarr provides wrappers: time()→dol_now(), strtolower()→dol_strtolower(), strtoupper()→dol_strtoupper(), strlen()→dol_strlen(), mktime()→dol_mktime(), getdate()→dol_getdate(), strtotime()→dol_stringtotime(), ucfirst()→dol_ucfirst(), ucwords()→dol_ucwords(), substr()→dol_substr(), basename()→dol_basename() (only if the content may be non-ASCII, like a user-provided file name)
 - Use Dolibarr hooks whenever possible
 - Respect existing naming conventions
 - All database table names must use the `llx_` prefix
@@ -78,6 +78,7 @@ Before writing any code, the agent **must**:
 - Write short, readable, and testable functions
 - Avoid side effects
 - Prefer typed properties and return types when PHP version allows
+- Never index directly the return value of a function call, like `preg_split(...)[0]` or `explode(...)[1]`. Assign the result to a variable first, then index that variable
 - Loading and calling functions must be explicit to imported functions: Do not write dynamic closure functions, do not use `call_user_func` and `call_user_func_array` or `spl_autoload_functions`
 
 ---
@@ -238,8 +239,8 @@ Before any modification, verify:
 - If making a major change or adding an important function, add or update PHPUnit test files into `test/phpunit/` (check to have the entry into file `test/phpunit/AllTests.php`).
 - If code validation with `phpstan` is expected, you must add the parameter `-a dev/build/phpstan/bootstrap_action.php` to the phpstan command line. For example:
 	`phpstan analyse --no-progress -a dev/build/phpstan/bootstrap_action.php  [list_of_modified_file.php ...]`
-- Do not validate the code with `phan` as it is too slow, except if it is explicitly requested. In this case, you must add the parameter `-k .phan/config.php -B dev/tools/phan/baseline.txt --quick` to the phan command line. For example:
-	`phan -k .phan/config.php -B dev/tools/phan/baseline.txt --minimum-target-php-version 7.2 [list_of_modified_file.php ...]`
+- Do not validate the code with `phan` as it is too slow, except if it is explicitly requested. In this case, you must add the parameter `-k .phan/config.php -B dev/tools/phan/baseline.txt --quick` to the phan command line, and always restrict the analysis to the modified files with the `-I` parameter (comma-separated list): files given as plain arguments are added to the project and the whole code base is analyzed, which takes too much memory and time. For example:
+	`phan -k .phan/config.php -B dev/tools/phan/baseline.txt --quick --no-progress-bar --minimum-target-php-version 7.2 -I FILE1,FILE2`
 
 ### Local Dolibarr Online test — Page Access
 
