@@ -585,6 +585,59 @@ class StancerApi
 		return $this->request('GET', '/refunds/' . $query);
 	}
 
+	/**
+	 * Get a payment intent by ID
+	 *
+	 * @param string $paymentIntentId Payment intent ID (pi_xxx)
+	 * @return array|false
+	 */
+	public function getPaymentIntent($paymentIntentId)
+	{
+		if (!$this->hasResourceId($paymentIntentId, 'getPaymentIntent')) {
+			return false;
+		}
+		return $this->request('GET', '/payment_intents/' . $paymentIntentId);
+	}
+
+	/**
+	 * Refund a payment intent. The /refunds/ endpoint only takes a payment (paym_xxx):
+	 * a payment intent (pi_xxx) is refunded through its own endpoint.
+	 *
+	 * @param string   $paymentIntentId Payment intent ID (pi_xxx)
+	 * @param int|null $amount          Amount in cents, null for the whole payment intent
+	 * @return array|false              Refund data
+	 */
+	public function refundPaymentIntent($paymentIntentId, $amount = null)
+	{
+		if (!$this->hasResourceId($paymentIntentId, 'refundPaymentIntent')) {
+			return false;
+		}
+		$data = array();
+		if (!empty($amount)) {
+			$data['amount'] = (int) $amount;
+		}
+		return $this->request('POST', '/payment_intents/' . $paymentIntentId . '/refund', $data);
+	}
+
+	/**
+	 * Refunds already made on a payment intent (pi_xxx) or a payment (paym_xxx)
+	 *
+	 * @param string $stancerId Payment intent or payment ID
+	 * @return array|false      List of refunds
+	 */
+	public function listRefundsOf($stancerId)
+	{
+		if (!$this->hasResourceId($stancerId, 'listRefundsOf')) {
+			return false;
+		}
+		$endpoint = (strpos($stancerId, 'pi_') === 0 ? '/payment_intents/' : '/checkout/') . $stancerId . '/refunds';
+		$result = $this->request('GET', $endpoint);
+		if ($result === false) {
+			return false;
+		}
+		return isset($result['refunds']) && is_array($result['refunds']) ? $result['refunds'] : array();
+	}
+
 	// ========================================================================
 	// PAYOUTS
 	// ========================================================================

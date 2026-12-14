@@ -945,8 +945,17 @@ function stancerRefreshAllRefunds($userMessage = true, $lastrun = null)
 				$sr->create($user);
 			}
 
+			// A refund made from a credit note is already recorded on it (negative payment
+			// numbered with the refund id): reopening the source invoice would count it twice.
+			$recordedOnCreditNote = false;
+			$sqlRec = "SELECT rowid FROM " . MAIN_DB_PREFIX . "paiement WHERE num_paiement = '" . $db->escape($refundId) . "' AND entity = " . ((int) $conf->entity) . " LIMIT 1";
+			$resRec = $db->query($sqlRec);
+			if ($resRec && $db->num_rows($resRec) > 0) {
+				$recordedOnCreditNote = true;
+			}
+
 			// If refund is confirmed, reopen the linked invoice (or invoices for grouped payments)
-			if (in_array($sr->status, [1, 2]) && !empty($sr->payment_id)) {
+			if (!$recordedOnCreditNote && in_array($sr->status, [1, 2]) && !empty($sr->payment_id)) {
 				$reopenRes = stancerReopenInvoiceFromPayment($sr->payment_id, $langs->transnoentitiesnoconv('StancerRefundConfirmedReopenReason', $refundId));
 				if (is_array($reopenRes)) {
 					$refsList = implode('+', array_map(function ($f) {
@@ -1296,11 +1305,12 @@ function stancerRefreshAllDisputes($userMessage = true, $lastrun = null)
 /**
  * Create a refund on Stancer for a given payment
  *
- * @param  string  $paymentStancerId  Stancer payment ID (paym_xxx)
+ * @param  string  $paymentStancerId  Stancer payment ID (paym_xxx) or payment intent ID (pi_xxx)
  * @param  int       $amount            Amount to refund in cents (null = full refund)
- * @return stdClass  Object with error and message properties, and refund_id on success
+ * @param  int       $socid             Thirdparty of the refund, when the local payment row does not give it
+ * @return stdClass  Object with error and message properties, and refund_id, refund_status on success
  */
-function stancerCreateRefund($paymentStancerId, $amount = null)
+function stancerCreateRefund($paymentStancerId, $amount = null, $socid = 0)
 {
 	global $langs, $db, $user, $conf;
 
@@ -1310,6 +1320,7 @@ function stancerCreateRefund($paymentStancerId, $amount = null)
 	$output->error = '';
 	$output->message = '';
 	$output->refund_id = '';
+	$output->refund_status = '';
 
 	if (empty($paymentStancerId)) {
 		$output->error = "stancerCreateRefund: paymentStancerId is required";
@@ -1320,8 +1331,12 @@ function stancerCreateRefund($paymentStancerId, $amount = null)
 	try {
 		$stancerApi = new StancerApi();
 
+		// A payment intent (pi_xxx, payments made through the checkout of an online
+		// shop) is read and refunded through its own endpoints, /refunds/ only takes a paym_xxx.
+		$isPaymentIntent = (strpos($paymentStancerId, 'pi_') === 0);
+
 		// Get the payment from Stancer
-		$paymentData = $stancerApi->getPayment($paymentStancerId);
+		$paymentData = $isPaymentIntent ? $stancerApi->getPaymentIntent($paymentStancerId) : $stancerApi->getPayment($paymentStancerId);
 		if ($paymentData === false) {
 			throw new Exception($stancerApi->error);
 		}
@@ -1346,23 +1361,28 @@ function stancerCreateRefund($paymentStancerId, $amount = null)
 		}
 
 		// Create the refund via API
-		$refundData = $stancerApi->createRefund(array(
-			'payment' => $paymentStancerId,
-			'amount' => $refundAmount
-		));
+		if ($isPaymentIntent) {
+			$refundData = $stancerApi->refundPaymentIntent($paymentStancerId, $refundAmount);
+		} else {
+			$refundData = $stancerApi->createRefund(array(
+				'payment' => $paymentStancerId,
+				'amount' => $refundAmount
+			));
+		}
 		if ($refundData === false) {
 			throw new Exception($stancerApi->error);
 		}
 
 		$refundId = $refundData['id'];
 		$output->refund_id = $refundId;
+		$output->refund_status = isset($refundData['status']) ? (string) $refundData['status'] : '';
 		$output->message = "Refund created successfully: $refundId";
 		dol_syslog($output->message);
 
 		// Save refund in local database
 		$localRefund = new Stancer_refunds($db);
 		$localRefund->refund_id = $refundId;
-		$localRefund->payment_id = $paymentStancerId;
+		$localRefund->payment_id = (!empty($refundData['payment']) ? (string) $refundData['payment'] : $paymentStancerId);
 		$localRefund->amount = $refundAmount;
 		$localRefund->currency = isset($paymentData['currency']) ? $paymentData['currency'] : 'eur';
 		$localRefund->status = Stancer_refunds::STATUS_VALIDATED;
@@ -1374,6 +1394,8 @@ function stancerCreateRefund($paymentStancerId, $amount = null)
 		$resPayment = $localPayment->fetch(0, '', $paymentStancerId);
 		if ($resPayment > 0 && !empty($localPayment->fk_soc)) {
 			$localRefund->fk_soc = $localPayment->fk_soc;
+		} elseif (!empty($socid)) {
+			$localRefund->fk_soc = (int) $socid;
 		}
 
 		$resCreate = $localRefund->create($user);
@@ -1423,6 +1445,270 @@ function stancerCreateRefundFromPaymentId($paymentRowId, $amount = null)
 	}
 
 	return stancerCreateRefund($payment->stancer_id, $amount);
+}
+
+/**
+ * Stancer payments a credit note can be refunded on: the card payments recorded on its
+ * source invoice. A payment recorded by an online shop through the REST API carries the
+ * payment intent id (pi_xxx) in num_paiement and is unknown to llx_stancer_stancer_payments,
+ * so the Dolibarr payments are read first, then the local Stancer payments as a fallback.
+ *
+ * @param  Facture  $creditNote  Credit note
+ * @return array<string,array{stancer_id:string,paid:float,paiementid:int,label:string}>  Keyed by Stancer id
+ */
+function stancerCreditNoteRefundSources($creditNote)
+{
+	global $db, $langs;
+
+	$sources = array();
+	if (empty($creditNote->fk_facture_source)) {
+		return $sources;
+	}
+	$sourceId = (int) $creditNote->fk_facture_source;
+
+	$sql = "SELECT p.ref, p.num_paiement, p.fk_paiement, SUM(pf.amount) AS paid";
+	$sql .= " FROM " . MAIN_DB_PREFIX . "paiement AS p";
+	$sql .= " INNER JOIN " . MAIN_DB_PREFIX . "paiement_facture AS pf ON pf.fk_paiement = p.rowid";
+	$sql .= " WHERE pf.fk_facture = " . $sourceId;
+	$sql .= " AND (p.num_paiement LIKE 'pi\_%' OR p.num_paiement LIKE 'paym\_%')";
+	$sql .= " GROUP BY p.ref, p.num_paiement, p.fk_paiement";
+	$resql = $db->query($sql);
+	if ($resql) {
+		while ($obj = $db->fetch_object($resql)) {
+			$paid = (float) price2num($obj->paid, 'MT');
+			if ($paid <= 0) {
+				continue;
+			}
+			$sources[(string) $obj->num_paiement] = array(
+				'stancer_id' => (string) $obj->num_paiement,
+				'paid' => $paid,
+				'paiementid' => (int) $obj->fk_paiement,
+				'label' => $obj->ref . ' - ' . $obj->num_paiement . ' - ' . price($paid, 0, $langs, 1, -1, -1, $creditNote->multicurrency_code ?: getDolGlobalString('MAIN_MONNAIE')),
+			);
+		}
+		$db->free($resql);
+	} else {
+		dol_syslog("stancerCreditNoteRefundSources SQL error: " . $db->lasterror(), LOG_ERR);
+	}
+
+	// Fallback: a captured payment of the module whose Dolibarr payment does not carry its id
+	$sp = new Stancer_payments($db);
+	$resSP = $sp->fetchAll('DESC', 't.rowid', 0, 0, array(
+		'customsql' => "live_mode = '" . getDolGlobalString('STANCER_IS_PROD', '0') . "' AND status = '" . Stancer_payments::STATUS_CAPTURED . "' AND (unique_id LIKE '%INV=" . $sourceId . "' OR unique_id LIKE '%INV=" . $sourceId . ".%')"
+	));
+	if (is_array($resSP)) {
+		foreach ($resSP as $payment) {
+			if (empty($payment->stancer_id) || isset($sources[$payment->stancer_id]) || empty($payment->amount)) {
+				continue;
+			}
+			$paid = (float) price2num($payment->amount / 100, 'MT');
+			$sources[$payment->stancer_id] = array(
+				'stancer_id' => (string) $payment->stancer_id,
+				'paid' => $paid,
+				'paiementid' => (int) dol_getIdFromCode($db, 'CB', 'c_paiement', 'code', 'id', 1),
+				'label' => $payment->stancer_id . ' - ' . price($paid, 0, $langs, 1, -1, -1, getDolGlobalString('MAIN_MONNAIE')),
+			);
+		}
+	}
+
+	return $sources;
+}
+
+/**
+ * Amount already refunded on a Stancer payment, read from Stancer (refunds that failed or
+ * were not honored are left out). There is no idempotency key on the refund endpoints:
+ * this is what keeps a second refund from going through.
+ *
+ * @param  string  $stancerId  Payment intent (pi_xxx) or payment (paym_xxx) ID
+ * @return int|false           Amount in cents, false when Stancer could not be read
+ */
+function stancerRefundedAmountCents($stancerId)
+{
+	$stancerApi = new StancerApi();
+	$refunds = $stancerApi->listRefundsOf($stancerId);
+	if ($refunds === false) {
+		dol_syslog("stancerRefundedAmountCents $stancerId: " . $stancerApi->error, LOG_ERR);
+		return false;
+	}
+	$total = 0;
+	foreach ($refunds as $refund) {
+		$status = isset($refund['status']) ? (string) $refund['status'] : '';
+		if (in_array($status, array('failed', 'not_honored', 'payment_canceled'), true)) {
+			continue;
+		}
+		$total += (int) (isset($refund['amount']) ? $refund['amount'] : 0);
+	}
+	return $total;
+}
+
+/**
+ * Remaining amount of a credit note, positive (a credit note is stored negative)
+ *
+ * @param  Facture  $creditNote  Credit note
+ * @return float
+ */
+function stancerCreditNoteRemain($creditNote)
+{
+	return (float) price2num(abs((float) $creditNote->getRemainToPay(0)), 'MT');
+}
+
+/**
+ * Customer orders of a credit note that can still be cancelled: those linked to the
+ * credit note or to its source invoice, validated or in process.
+ *
+ * @param  Facture  $creditNote  Credit note
+ * @return Commande[]
+ */
+function stancerCreditNoteOrdersToCancel($creditNote)
+{
+	global $db;
+
+	require_once DOL_DOCUMENT_ROOT . '/commande/class/commande.class.php';
+	$invoiceIds = array((int) $creditNote->id);
+	if (!empty($creditNote->fk_facture_source)) {
+		$invoiceIds[] = (int) $creditNote->fk_facture_source;
+	}
+	$orders = array();
+	$sql = "SELECT DISTINCT ee.fk_source FROM " . MAIN_DB_PREFIX . "element_element AS ee";
+	$sql .= " WHERE ee.sourcetype = 'commande' AND ee.targettype = 'facture' AND ee.fk_target IN (" . $db->sanitize(implode(',', $invoiceIds)) . ")";
+	$resql = $db->query($sql);
+	if (!$resql) {
+		dol_syslog("stancerCreditNoteOrdersToCancel SQL error: " . $db->lasterror(), LOG_ERR);
+		return $orders;
+	}
+	while ($obj = $db->fetch_object($resql)) {
+		$order = new Commande($db);
+		if ($order->fetch((int) $obj->fk_source) > 0 && in_array((int) $order->statut, array(Commande::STATUS_VALIDATED, Commande::STATUS_SHIPMENTONPROCESS), true)) {
+			$orders[] = $order;
+		}
+	}
+	$db->free($resql);
+	return $orders;
+}
+
+/**
+ * Refund a credit note by card through Stancer, then record it in Dolibarr: negative
+ * payment on the credit note (Stancer refund id as its number, on the Stancer bank
+ * account), credit note classified paid when nothing is left, linked orders cancelled
+ * on request.
+ *
+ * Stancer is called first and cannot be undone: everything that can refuse is checked
+ * before. When Stancer refunds but Dolibarr cannot record it, the refund id is returned
+ * so the payment can be entered by hand, and nothing is retried.
+ *
+ * @param  Facture  $creditNote   Credit note, validated
+ * @param  string   $stancerId    Payment intent or payment to refund, one of stancerCreditNoteRefundSources()
+ * @param  float    $amount       Amount to refund, positive
+ * @param  bool     $cancelOrder  Cancel the orders of stancerCreditNoteOrdersToCancel()
+ * @param  User     $user         User
+ * @return stdClass               error (empty on success), refund_id, warnings (array)
+ */
+function stancerRefundCreditNote($creditNote, $stancerId, $amount, $cancelOrder, $user)
+{
+	global $db, $langs, $conf;
+
+	require_once DOL_DOCUMENT_ROOT . '/compta/paiement/class/paiement.class.php';
+	dol_include_once('/stancer/class/stancer_refunds.class.php');
+
+	$output = new stdClass();
+	$output->error = '';
+	$output->refund_id = '';
+	$output->warnings = array();
+	$amount = (float) price2num($amount, 'MT');
+
+	if ($creditNote->type != Facture::TYPE_CREDIT_NOTE || $creditNote->status != Facture::STATUS_VALIDATED || !empty($creditNote->paye)) {
+		$output->error = $langs->trans('StancerRefundCreditNoteNotOpen');
+		return $output;
+	}
+	if (!empty($creditNote->multicurrency_code) && $creditNote->multicurrency_code != $conf->currency) {
+		$output->error = $langs->trans('StancerRefundCurrencyNotSupported', $creditNote->multicurrency_code);
+		return $output;
+	}
+	$sources = stancerCreditNoteRefundSources($creditNote);
+	if (empty($sources[$stancerId])) {
+		$output->error = $langs->trans('StancerRefundNoPaymentFound');
+		return $output;
+	}
+	$source = $sources[$stancerId];
+	$remain = stancerCreditNoteRemain($creditNote);
+	if ($amount <= 0 || $amount > $remain) {
+		$output->error = $langs->trans('StancerRefundAmountOutOfRange', price($amount), price($remain));
+		return $output;
+	}
+
+	// Two clicks or two users at the same time: only one refund may run per credit note
+	$lockName = 'stancer_refund_' . ((int) $conf->entity) . '_' . ((int) $creditNote->id);
+	$locked = false;
+	if (in_array($db->type, array('mysql', 'mysqli'), true)) {
+		$resLock = $db->query("SELECT GET_LOCK('" . $db->escape($lockName) . "', 0) AS l");
+		$objLock = $resLock ? $db->fetch_object($resLock) : null;
+		if (!$objLock || (int) $objLock->l !== 1) {
+			$output->error = $langs->trans('StancerRefundAlreadyRunning');
+			return $output;
+		}
+		$locked = true;
+	}
+
+	try {
+		// Ceiling: what this payment paid on the source invoice, less what Stancer already refunded
+		$refundedCents = stancerRefundedAmountCents($stancerId);
+		if ($refundedCents === false) {
+			$output->error = $langs->trans('StancerRefundCannotReadRefunds');
+			return $output;
+		}
+		$amountCents = StancerApi::toCents($amount);
+		$ceilingCents = StancerApi::toCents($source['paid']) - $refundedCents;
+		if ($amountCents > $ceilingCents) {
+			$output->error = $langs->trans('StancerRefundOverPaid', price($amount), price($source['paid']), price($refundedCents / 100));
+			return $output;
+		}
+
+		$result = stancerCreateRefund($stancerId, $amountCents, (int) $creditNote->socid);
+		if (!empty($result->error)) {
+			$output->error = $langs->trans('StancerRefundError', $result->error);
+			return $output;
+		}
+		$output->refund_id = $result->refund_id;
+		dol_syslog("stancerRefundCreditNote " . $creditNote->ref . ": Stancer refund " . $result->refund_id . " of " . $amountCents . " cents on " . $stancerId);
+
+		// Record it in Dolibarr
+		$bankAccountId = getDolGlobalInt('STANCER_BANK_ACCOUNT_FOR_PAYMENTS');
+		$db->begin();
+		$paiement = new Paiement($db);
+		$paiement->datepaye = dol_now();
+		$paiement->amounts = array($creditNote->id => -$amount);
+		$paiement->multicurrency_amounts = array($creditNote->id => -$amount);
+		$paiement->paiementid = $source['paiementid'];
+		$paiement->num_payment = $result->refund_id;
+		$paiement->fk_account = $bankAccountId;
+		$paiement->note_private = $langs->transnoentitiesnoconv('StancerRefundPaymentNote', $result->refund_id, $stancerId);
+		$paiementId = $paiement->create($user, 1);
+		$recorded = ($paiementId > 0);
+		if ($recorded && $bankAccountId > 0) {
+			$recorded = ($paiement->addPaymentToBank($user, 'payment', '(CustomerInvoicePaymentBack)', $bankAccountId, '', '') > 0);
+		}
+		if (!$recorded) {
+			$db->rollback();
+			dol_syslog("stancerRefundCreditNote " . $creditNote->ref . ": refund " . $result->refund_id . " done at Stancer but the payment could not be recorded: " . $paiement->error, LOG_ERR);
+			$output->error = $langs->trans('StancerRefundNotRecorded', $result->refund_id, $paiement->error);
+			return $output;
+		}
+		$db->commit();
+
+		if ($cancelOrder) {
+			foreach (stancerCreditNoteOrdersToCancel($creditNote) as $order) {
+				if ($order->cancel() < 0) {
+					$output->warnings[] = $langs->trans('StancerRefundOrderNotCancelled', $order->ref, $order->error);
+				}
+			}
+		}
+	} finally {
+		if ($locked) {
+			$db->query("SELECT RELEASE_LOCK('" . $db->escape($lockName) . "')");
+		}
+	}
+
+	return $output;
 }
 
 /**
