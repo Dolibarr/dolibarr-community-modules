@@ -2175,13 +2175,19 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 	 * addressed to. Same source as EInvoicing::fetchLastknownInvoiceStatus(), which the card reads, so
 	 * a rejection is named the same way in the list and on the card (issue #973).
 	 *
+	 * The last message is found with MAX(rowid), not with ORDER BY rowid DESC LIMIT 1: the index on
+	 * (element_type, element_id, lc_validation_status) cannot give the rowid order when the validation status
+	 * is free, so MySQL 8 walked the whole table backward on its primary key, once per invoice of the list,
+	 * before sorting and limiting it (4 s for 5,000 invoices and 1,300 messages). MAX() reads the messages of
+	 * the invoice through that index.
+	 *
 	 * @return string								SQL sub query (without the surrounding parenthesis), correlated on f.rowid
 	 */
 	protected static function getCustomerLifecycleRolesSubQuery()
 	{
 		$sql = 'SELECT lc.lc_recipient_roles FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lc';
-		$sql .= " WHERE lc.element_type = 'facture' AND lc.element_id = f.rowid";
-		$sql .= ' ORDER BY lc.rowid DESC LIMIT 1';
+		$sql .= ' WHERE lc.rowid = (SELECT MAX(lcmax.rowid) FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lcmax';
+		$sql .= " WHERE lcmax.element_type = 'facture' AND lcmax.element_id = f.rowid)";
 
 		return $sql;
 	}
