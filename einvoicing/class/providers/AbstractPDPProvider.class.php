@@ -1457,6 +1457,82 @@ abstract class AbstractPDPProvider
 	}
 
 	/**
+	 * Book a received self-billed document on its flow record, once the protocol has handled it (issue #1080).
+	 *
+	 * Imported, the record points to the customer invoice. Not imported, it stays a received document with
+	 * no invoice, which the document card offers to import again, and the reason is the message: the flow is
+	 * stored (res 0) and the synchronization carries on with the flows behind it.
+	 *
+	 * @param	Document				$document	Flow record being built
+	 * @param	array<string,mixed>		$res		What createSupplierInvoiceFromSource() answered, 'res' >= 0
+	 * @return	array{res:int, message:string, action?:array{actioncode:string, actionurl:string, action:string, businessmessage:string}}	'action': what the user has to do, for a document not imported
+	 */
+	protected function bookSelfBilledDocument($document, array $res)
+	{
+		global $langs;
+
+		require_once DOL_DOCUMENT_ROOT . '/compta/facture/class/facture.class.php';  // @phpstan-ignore requireOnce.fileNotFound (DOL_DOCUMENT_ROOT is '..' in install/inc.php of the core PHPStan indexes)
+
+		if (!empty($res['notimported'])) {
+			$document->fk_element_type = 'invoice_supplier';
+			$document->fk_element_id = 0;
+			$langs->load('einvoicing@einvoicing');
+			$reason = dol_escape_htmltag((string) $res['message']);
+
+			return array(
+				'res' => 0,
+				'message' => "Self-billed document of flowId " . dol_escape_htmltag((string) $document->flow_id) . " recorded without being imported: " . $reason,
+				'action' => array('actioncode' => 'SELF_BILLED_NOT_IMPORTED', 'actionurl' => '', 'action' => $langs->trans('SelfBilledNotImportedAction'), 'businessmessage' => $reason),
+			);
+		}
+
+		$invoice = new Facture($this->db);
+		$invoice->fetch((int) $res['res']);
+		$document->fk_element_type = $invoice->element;
+		$document->fk_element_id = (int) $invoice->id;
+		$document->tracking_idref = (string) $invoice->ref;
+		$cleanedXmlData = Document::cleanXmlData($res['xml_data'] ?? '');
+		if (!empty($cleanedXmlData) && Document::checkXmlDataMaxSize($cleanedXmlData)) {
+			$document->xml_data = $cleanedXmlData;
+		}
+
+		if (!empty($res['created']) && $invoice->id > 0) {
+			$langs->load('einvoicing@einvoicing');
+			$label = "EINVOICING - " . $langs->transnoentitiesnoconv('EInvoicingEventImportLabel', (string) $invoice->ref_client);
+			$message = $langs->transnoentitiesnoconv('EInvoicingEventImportNote', (string) $document->flow_id, $this->name, einvoicingModuleStamp());
+			if ($this->addEvent('IMPORT', $label, $message, $invoice) < 0) {
+				dol_syslog(__METHOD__ . " Failed to log the import event of customer invoice " . $invoice->id, LOG_WARNING);
+			}
+		}
+
+		return array('res' => 1, 'message' => "Customer invoice " . $invoice->ref . " created or already existing for self-billed flowId: " . dol_escape_htmltag((string) $document->flow_id) . ". " . einvoicingSafeMessageHtml((string) $res['message']));
+	}
+
+	/**
+	 * Report the manual action of a flow that was stored all the same (res 0) in the result of a synchronization.
+	 *
+	 * Several flows may carry the same code in one run: their messages are put one under the other.
+	 *
+	 * @param	array<string,array<string,mixed>>	$actions	Actions of the run, by code, completed here
+	 * @param	array<string,mixed>					$res		What syncFlow() answered for the flow
+	 * @return	void
+	 */
+	protected static function addRecordedFlowAction(array &$actions, array $res)
+	{
+		$code = (string) $res['actioncode'];
+		if (isset($actions[$code])) {
+			$actions[$code]['businessmessage'] .= '<br>' . (string) ($res['businessmessage'] ?? '');
+			return;
+		}
+		$actions[$code] = array(
+			'actionurl' => (string) ($res['actionurl'] ?? ''),
+			'actioncode' => $code,
+			'action' => (string) ($res['action'] ?? ''),
+			'businessmessage' => (string) ($res['businessmessage'] ?? ''),
+		);
+	}
+
+	/**
 	 * Build the return of processIncomingSupplierInvoiceStatus() for a reason this run could not read
 	 * the incoming status that may not be there anymore on the next one (a platform GET failure, an
 	 * empty response body). Nothing is stored, and 'postponeflow' tells syncFlows() to carry on with

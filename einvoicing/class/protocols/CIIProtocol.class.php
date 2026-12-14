@@ -43,6 +43,7 @@ if ((float) DOL_VERSION < 18) {
 
 dol_include_once('einvoicing/class/protocols/AbstractProtocol.class.php');
 dol_include_once('einvoicing/class/protocols/CommonProtocol.class.php');
+dol_include_once('einvoicing/class/protocols/SelfBilledImport.class.php');
 dol_include_once('einvoicing/class/einvoicing.class.php');
 dol_include_once('einvoicing/class/utils/EmbeddedXmlReader.class.php');
 dol_include_once('einvoicing/class/utils/ReceivedXmlLoader.class.php');
@@ -59,6 +60,7 @@ dol_include_once('einvoicing/lib/einvoicing.lib.php');
 class CIIProtocol extends AbstractProtocol
 {
 	use CommonProtocol;
+	use SelfBilledImport;
 
 	/** @const string Invoice file extension (without the dot, example 'xml') */
 	const INVOICE_FILE_EXTENSION = 'xml';
@@ -727,7 +729,7 @@ class CIIProtocol extends AbstractProtocol
 	 * @param  string|null 		$readableViewFile        			Readable view file (PDP Generated readable PDF). We only store it if available.
 	 * @param  string 			$flowId                       		Flow identifier source of the invoice.
 	 * @param  array<string,string>	$otherFormats					Other documents of the flow to keep as attached files, by docType
-	 * @return array{res:int<-1,1>, message:string, actioncode?: string|null, actionurl?: string|null, action?:string|null, created?:int}   Returns array with 'res' (1 on success, 0 already exists, -1 on failure) with a 'message', an optional 'actioncode' and 'action', and 'created' set to 1 only when this call is what imported the invoice.
+	 * @return array{res:int<-1,1>, message:string, actioncode?: string|null, actionurl?: string|null, action?:string|null, created?:int, element?:string, notimported?:int}   Returns array with 'res' (1 on success, 0 already exists, -1 on failure) with a 'message', an optional 'actioncode' and 'action', and 'created' set to 1 only when this call is what imported the invoice. A self-billed document (issue #1080) also gives 'element': 'facture' when 'res' is the id of a customer invoice; 'notimported' with 'res' 0 when it was recorded without being imported.
 	 */
 	public function createSupplierInvoiceFromSource($file, $readableViewFile = null, $flowId = '', $otherFormats = array())
 	{
@@ -1235,7 +1237,7 @@ class CIIProtocol extends AbstractProtocol
 	 * @param  string			$tempFile             Unique working file for the received XML
 	 * @param  string			$tempFileReadableView Unique working file for the readable view
 	 * @param  array<string,string>	$otherFormats     Other documents of the flow to keep as attached files, by docType
-	 * @return array{res:int<-1,1>, message:string, action?:string|null, created?:int}	'created' tells the caller whether this call is what brought the invoice in, or found it already imported
+	 * @return array{res:int<-1,1>, message:string, action?:string|null, created?:int, element?:string, notimported?:int}	'created' tells the caller whether this call is what brought the invoice in, or found it already imported
 	 */
 	protected function doCreateSupplierInvoiceFromSource($file, $readableViewFile, $flowId, $tempFile, $tempFileReadableView, $otherFormats = array())
 	{
@@ -1273,6 +1275,12 @@ class CIIProtocol extends AbstractProtocol
 
 		dol_syslog(get_class($this) . '::doCreateSupplierInvoiceFromSource parsedHeader: ' . json_encode($parsedHeader), LOG_DEBUG);
 		dol_syslog(get_class($this) . '::doCreateSupplierInvoiceFromSource parsedHeader: ' . json_encode($parsedHeader), LOG_DEBUG, 0, '_einvoicing');
+
+		// A self-billed document is a sale of this company, written by the buyer: it becomes a customer
+		// invoice, and its seller is this company, so nothing below applies to it (issue #1080).
+		if (self::selfBilledDolibarrType($parsedHeader['documenttypecode'] ?? null) !== null) {
+			return $this->importSelfBilledDocument($parsedHeader, (array) $parsedLines, $tempFile, $readableViewFile, $tempFileReadableView, (array) $otherFormats);
+		}
 
 		// Sync or create supplier based on seller info.
 		// Done before the duplicate/ref-docs checks below so those checks can be scoped to this supplier

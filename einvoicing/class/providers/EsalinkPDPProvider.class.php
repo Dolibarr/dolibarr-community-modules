@@ -1141,6 +1141,10 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					if ($res['res'] == 0) {
 						$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " skipped: " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
 						$syncedFlows++;
+						// Stored, but waiting for the user: said in the result, without stopping the run
+						if (!empty($res['actioncode'])) {
+							self::addRecordedFlowAction($actions, $res);
+						}
 						//$lastsuccessfullSyncronizedFlow = $flow['flowId'];
 					}
 
@@ -1375,6 +1379,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 
 		$returnRes = 1;
 		$returnMessage = "";
+		$returnAction = array();		// A manual action to report for a flow stored all the same (issue #1080)
 		switch ($document->flow_type) {
 			// CustomerInvoice
 			case "CustomerInvoice":
@@ -1506,6 +1511,12 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 						}
 
 						return $retarray;
+					} elseif (!empty($res['notimported']) || ($res['element'] ?? '') === 'facture') {
+						// A self-billed document: a customer invoice, or recorded without one (issue #1080)
+						$booked = $this->bookSelfBilledDocument($document, $res);
+						$returnRes = $booked['res'];
+						$returnMessage = $booked['message'];
+						$returnAction = $booked['action'] ?? array();
 					} else {
 						// Complete the document object with the created supplier invoice details
 						$supplierInvoiceObj = new FactureFournisseur($this->db);
@@ -1973,7 +1984,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 			return array('res' => -1, 'message' => "Failed to store flow data for flowId: " . $flowId . ". Errors: " . implode(", ", $document->errors));
 		}
 
-		return array('res' => $returnRes, 'message' => $returnMessage);
+		return array_merge(array('res' => $returnRes, 'message' => $returnMessage), $returnAction);
 	}
 
 	/**
