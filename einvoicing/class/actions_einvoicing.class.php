@@ -766,6 +766,15 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			// Action to set an invoice-level routing ID override
 			if ($action == 'setoverriderouting' && $permissiontoedit && is_array($currentStatusDetails)) {
 				$overrideRoutingId = GETPOST('override_routing_id', 'alphanohtml');
+				// The override is sent as the buyer address (BT-49): refuse what cannot be an e-invoicing address,
+				// null keeps the override already recorded
+				if (!is_object($object->thirdparty ?? null) && !empty($object->socid)) {
+					$object->fetch_thirdparty();
+				}
+				if ($overrideRoutingId !== '' && !EInvoicing::isValidRoutingId($overrideRoutingId, is_object($object->thirdparty ?? null) ? (string) $object->thirdparty->country_code : '')) {
+					setEventMessages($langs->transnoentities('EInvoiceRoutingIdInvalid', dol_escape_htmltag($overrideRoutingId)), null, 'errors');
+					$overrideRoutingId = null;
+				}
 				$result = $einvoicing->insertOrUpdateExtLink($object->id, $object->element, '', $currentStatusDetails['code'], $object->ref, $currentStatusDetails['info'], $overrideRoutingId);
 				if ($result < 0) {
 					$error++;
