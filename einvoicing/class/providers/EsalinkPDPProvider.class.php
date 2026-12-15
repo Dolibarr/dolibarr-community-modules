@@ -48,6 +48,13 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 	 */
 	public $helpToGetCredentials = '';
 
+	/**
+	 * Highest number of search batches a single synchronization walks through: a backstop, reported when reached.
+	 *
+	 * @const int
+	 */
+	const MAX_SYNC_BATCHES = 50;
+
 
 	/**
 	 * Constructor
@@ -919,7 +926,8 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 				dol_syslog(__METHOD__ . " No flows to synchronize.", LOG_DEBUG, 0, "_einvoicing");
 
 				$results_messages[] = "No flows to synchronize.";
-				return array('res' => 1, 'messages' => $results_messages);
+				// Nothing new does not mean nothing happened: the waiting flows were taken again above.
+				return array('res' => 1, 'messages' => $results_messages, 'syncedFlows' => $replayedFlows, 'actions' => $actions);
 			}
 
 			dol_syslog(__METHOD__ . " Total flows to synchronize: " . $totalFlows, LOG_DEBUG);
@@ -927,246 +935,298 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 		}
 
 
-		// Make a call to get all flows
-		if ($limit) {
-			$params['limit'] = $limit;
-		}
-		$jsonparams = json_encode($params);
-		$response = $this->callApi($resource, "POST", $jsonparams, array('Request-Id' => $uuid), "synchronization");	// This will also create the Call entry
-
-		if ($response['status_code'] != 200) {
-			$errormessage = "Failed to retrieve flows for synchronization." . ' (HTTP ' . $response['status_code'] . ')';
-			$this->errors[] = $errormessage;
-			$results_messages[] = $errormessage;
-			$error_messages[] = $errormessage;
-
-			dol_syslog(__METHOD__ . " Failed to retrieve the list of flows for synchronization.", LOG_DEBUG, 0, "_einvoicing");
-			return array('res' => 0, 'messages' => $results_messages, 'errors' => $error_messages);
+		// A single call used to read the $limit oldest flows of the window: once they were all processed,
+		// every run got them back and nothing moved any more (#1340). The search returns updatedAt ascending
+		// with an exclusive updatedAfter, so the batches walk that cursor, as in SuperPDPProvider.
+		$batchlimit = $limit;						// What the operator asked for, kept for the recap
+		$maxToProcess = $limit;						// Ceiling on flows actually synchronized, 0 for none
+		$batchSize = getDolGlobalInt('EINVOICING_FLOWS_SYNC_CALL_SIZE', 100);
+		if ($batchSize <= 0) {
+			$batchSize = 100;
 		}
 
-		// Some AP returns nb of lines into "total", others returns into "limit"
-		$totalFlows = ($response['response']['total'] ?? null);		// If not defined (not into the spec), we set it to null
-		$limitFlows = ($response['response']['limit'] ?? 0);
-
-		$batchlimit = $limit; // Set batch limit for logging purposes
-		$limit = (($limit > 0 && $limitFlows > 0) ? min($limit, $limitFlows) : ($limitFlows ? $limitFlows : $limit));
-
-		if ($limit == 0) {
-			dol_syslog(__METHOD__ . " No flows to synchronize.", LOG_DEBUG);
-			dol_syslog(__METHOD__ . " No flows to synchronize.", LOG_DEBUG, 0, "_einvoicing");
-
-			$results_messages[] = "No flows to synchronize.";
-			// Nothing new does not mean nothing happened: the waiting flows were taken again above.
-			return array('res' => 1, 'messages' => $results_messages, 'syncedFlows' => $replayedFlows, 'actions' => $actions);
-		}
-
-		$results = $response['response']['results'] ?? array();
-
-		// Since AP may not return flows in the order they want (by updatedAt ASC), we sort them here.
-		// On the sub-second key, because the cursor moves along it.
-		dol_syslog(__METHOD__ . " Sort the flows per updatedAt", LOG_DEBUG, 0, "_einvoicing");
-		usort($results, function ($a, $b) {
-			$cmp = strcmp(self::updatedAtSortKey($a['updatedAt'] ?? ''), self::updatedAtSortKey($b['updatedAt'] ?? ''));
-			if ($cmp == 0) {	// Same updatedAt: the invoice before its lifecycle statuses, so they can find it
-				$cmp = self::flowTypeSortRank($a['flowType'] ?? '') - self::flowTypeSortRank($b['flowType'] ?? '');
-			}
-			return $cmp;
-		});
-
-		// Clean already processed flows from the list
-		$alreadyProcessedFlowIds = [];
-		$flowIds = array_column($results, 'flowId');
-		$sanitizedFlowIds = array();
-		foreach ($flowIds as $flowId) {
-			$sanitizedFlowIds[] = "'" . $db->escape($flowId) . "'";
-		}
-		if (count($sanitizedFlowIds)) {
-			$sql = "SELECT flow_id FROM " . MAIN_DB_PREFIX . "einvoicing_document";
-			$sql .= " WHERE flow_id IN (" . implode(',', $sanitizedFlowIds) . ")";
-			$resql = $db->query($sql);
-			if ($resql) {
-				while ($obj = $db->fetch_object($resql)) {
-					$alreadyProcessedFlowIds[$obj->flow_id] = $obj->flow_id;
-				}
-			} else {
-				$errormessage = "Failed to retrieve from database the list of flows already processed. ".$this->db->lasterror();
-				$this->errors[] = $errormessage;
-				$results_messages[] = $errormessage;
-				$error_messages[] = $errormessage;
-
-				dol_syslog(__METHOD__ . " Failed to retrieve flows already processed among the list of flows received. ".$this->db->lasterror(), LOG_DEBUG, 0, "_einvoicing");
-				return array('res' => 0, 'messages' => $results_messages, 'errors' => $error_messages);
-			}
-		}
-
-		// Update totalFlows after filtering
-		// $totalFlows = count($response['response']['results']); // TODO : VERIFY IF NEEDED
+		$totalFlows = null;
 		$error = 0;
 		$alreadyExist = 0;
 		$syncedFlows = $replayedFlows;			// The waiting flows taken again by id above count as synchronized too
 		$postponedFlows = $replay['waiting'];	// Flows left unread on purpose, retried on the next run (see 'postponeflow')
-
-		// Call ID for logging purposes
-		$call_id = $response['call_id'] ?? null;
-
-		//$lastsuccessfullSyncronizedFlow = null;
-
-		// Loop on each flow received in list
+		$newProcessedFlows = 0;	// New flows processed during this run (synced or skipped), compared to $maxToProcess
+		$call_id = null;
 		$i = 0;
-		foreach ($results as $flow) {
-			$i++;
-			if (in_array($flow['flowId'], $replay['handled'])) {
-				// Taken again from the queue at the start of this run, and counted there.
-				dol_syslog(__METHOD__ . " #" . $i . " Flow " . $flow['flowId'] . " already replayed by id, discard it.", LOG_DEBUG, 0, "_einvoicing");
-				continue;
-			}
-			if (in_array($flow['flowId'], $alreadyProcessedFlowIds)) {
-				dol_syslog(__METHOD__ . " #" . $i . " Flow " . $flow['flowId'] . " already processed, discard it.", LOG_DEBUG, 0, "_einvoicing");
-				$alreadyExist++;
-				continue;
+		$flow = null;
+		$batchNumber = 0;
+		$cursor = $params['where']['updatedAfter'];
+
+		while (true) {
+			$batchNumber++;
+			if ($batchNumber > self::MAX_SYNC_BATCHES) {
+				$results_messages[] = "Stopped after " . self::MAX_SYNC_BATCHES . " batches, the window still holds flows. Run the synchronization again to continue.";
+				break;
 			}
 
-			$rescode = '';
-			try {
-				// Process flow
+			$params['where']['updatedAfter'] = $cursor;
+			$params['limit'] = $batchSize;
 
-				dol_syslog(__METHOD__ . " #" . $i . " Process flow " . $flow['flowId'], LOG_DEBUG, 0, "_einvoicing");
+			// Only the first call creates the Call row the whole run is reported on.
+			$response = $this->callApi($resource, "POST", json_encode($params), array('Request-Id' => $uuid), ($batchNumber == 1 ? "synchronization" : ""));
 
-				// Do a unitary sync of flow $flow['flowId'] instead the global transaction $call_id
-				$res = $this->syncFlow($flow['flowId'], $call_id);
+			if ($response['status_code'] != 200) {
+				$errormessage = "Failed to retrieve flows for synchronization." . ' (HTTP ' . $response['status_code'] . ')';
+				$this->errors[] = $errormessage;
+				$results_messages[] = $errormessage;
+				$error_messages[] = $errormessage;
 
-				// If res < 0, rollback
-				if ($res['res'] < 0) {
-					if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && !empty($res['postponeflow'])) {
-						// This flow could not be read, but nothing was stored for it: it stays pending and
-						// the next synchronization will try it again, so no invoice is lost. Report it with
-						// the action to do and carry on, instead of stalling this batch - and every flow
-						// behind it - on a problem that has to be fixed on the access point side anyway.
-						$actions[$res['actioncode']] = array(
-							'actionurl' => ($res['actionurl'] ?? ''),
-							'actioncode' => $res['actioncode'],
-							'action' => $res['action'],
-							// A postponed flow says itself what happened when it can: only the caller knows
-							// whether the document was unreadable or referenced an invoice that is missing.
-							'businessmessage' => (empty($res['businessmessage']) ? $langs->trans("CantReadTheDocumentOfTheImportedInvoice", $flow['flowId']) : $res['businessmessage'])
-								. $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help')
-						);
+				dol_syslog(__METHOD__ . " Failed to retrieve the list of flows for synchronization.", LOG_DEBUG, 0, "_einvoicing");
+				return array('res' => 0, 'messages' => $results_messages, 'errors' => $error_messages);
+			}
 
-						dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " postponed: " . $res['message'], LOG_WARNING, 0, "_einvoicing");
-						$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . $res['message'];
+			if ($batchNumber == 1) {
+				$call_id = $response['call_id'] ?? null;
+				$totalFlows = ($response['response']['total'] ?? null);		// Count of the whole window, when given
+			}
 
-						// Queued, because nothing was stored for this flow: this row is what lets the next run
-						// ask for it by identifier once the window has left it behind.
-						$syncPending->queueFromFlow($flow, $providershort, (string) ($res['actioncode'] ?? ''), (string) ($res['message'] ?? ''), array(), $user, (string) ($res['action'] ?? ''), (array) ($res['actiondata'] ?? array()));
+			$results = $response['response']['results'] ?? array();
+			if (empty($results)) {
+				break;
+			}
 
-						$postponedFlows++;
-						continue;
+			// The batch really returned may be smaller than the one asked for, if the platform caps it.
+			$effectiveLimit = (int) ($response['response']['limit'] ?? 0);
+			$effectiveLimit = ($effectiveLimit > 0 ? min($effectiveLimit, $batchSize) : $batchSize);
+
+			// Since AP may not return flows in the order they want (by updatedAt ASC), we sort them here.
+			// On the sub-second key, because the cursor moves along it.
+			dol_syslog(__METHOD__ . " Sort the flows per updatedAt", LOG_DEBUG, 0, "_einvoicing");
+			usort($results, function ($a, $b) {
+				$cmp = strcmp(self::updatedAtSortKey($a['updatedAt'] ?? ''), self::updatedAtSortKey($b['updatedAt'] ?? ''));
+				if ($cmp == 0) {	// Same updatedAt: the invoice before its lifecycle statuses, so they can find it
+					$cmp = self::flowTypeSortRank($a['flowType'] ?? '') - self::flowTypeSortRank($b['flowType'] ?? '');
+				}
+				return $cmp;
+			});
+
+			// Clean already processed flows from the list
+			$alreadyProcessedFlowIds = [];
+			$flowIds = array_column($results, 'flowId');
+			$sanitizedFlowIds = array();
+			foreach ($flowIds as $flowId) {
+				$sanitizedFlowIds[] = "'" . $db->escape($flowId) . "'";
+			}
+			if (count($sanitizedFlowIds)) {
+				$sql = "SELECT flow_id FROM " . MAIN_DB_PREFIX . "einvoicing_document";
+				$sql .= " WHERE flow_id IN (" . implode(',', $sanitizedFlowIds) . ")";
+				$resql = $db->query($sql);
+				if ($resql) {
+					while ($obj = $db->fetch_object($resql)) {
+						$alreadyProcessedFlowIds[$obj->flow_id] = $obj->flow_id;
 					}
-
-					if (isset($res['action']) && $res['action'] != '') {	// Save business errors if it is
-						$rescode = $res['actioncode'] ?? '0';
-						// Set the result code and label into array $actions.
-						$actions[$rescode] = array(
-							'actionurl' => $res['actionurl'],
-							'actioncode' => ($res['actioncode'] ?? '0'),
-							'action' => $res['action'],
-							'actiondata' => $res['actiondata'] ?? array(),
-						);
-						// Some error return directly the business action to do.
-						if (!empty($res['businessmessage'])) {
-							$actions[$rescode]['businessmessage'] = $res['businessmessage'] . $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
-						}
-
-						// Complete the $actions array with the Business error message for common known cases.
-						if ($rescode == 'THIRDPARTY_NOT_FOUND') {
-							$infostring = '';
-							foreach ($res['actiondata'] ?? [] as $datakey => $dataval) {
-								if ($datakey && $dataval && in_array($datakey, array('name', 'email', 'vatnumber', 'idprof1'))) {
-									$transdatakey = ucfirst($datakey);
-									if ($transdatakey == 'Vatnumber') {
-										$transdatakey = 'VATIntraShort';
-									}
-									if ($transdatakey == 'Idprof1') {
-										$transdatakey = 'ProfId1';
-									}
-									$infostring .= ($infostring ? ', ' : '');
-									$infostring .= $langs->transnoentitiesnoconv($transdatakey);
-									$infostring .= ': '.$dataval;
-								}
-							}
-							$actions[$rescode]['businessmessage'] = $langs->trans("CantFindThirdpartyFromTheImportedInvoice", $infostring);
-							// Add technical message in tooltip on the picto
-							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
-						}
-						if ($rescode == 'PRODUCT_NOT_FOUND') {
-							$langs->load("products");
-							$infostring = '';
-							if (!empty($res['actiondata']['socid'])) {
-								$socid = $res['actiondata']['socid'];
-								$tmpthirdparty = new Societe($db);
-								$tmpthirdparty->fetch($socid);
-								$infostring .= $langs->transnoentitiesnoconv("Supplier") . ': ' . $tmpthirdparty->name;
-							}
-							foreach ($res['actiondata'] ?? [] as $datakey => $dataval) {
-								if ($datakey && $dataval && in_array($datakey, array('supplierref', 'label'))) {
-									$transdatakey = ucfirst($datakey);
-									if ($transdatakey == 'Supplierref') {
-										$transdatakey = 'SupplierRef';
-									}
-									if ($transdatakey == 'Label') {
-										$transdatakey = 'ProductLabel';
-									}
-									$infostring .= ($infostring ? ', ' : '');
-									$infostring .= $langs->transnoentitiesnoconv($transdatakey);
-									$infostring .= ': '.$dataval;
-								}
-							}
-							$actions[$rescode]['businessmessage'] = $langs->trans("CantFindProductFromTheImportedInvoice", $infostring);
-							// Add technical message in tooltip on the picto
-							$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
-						}
-					}
-					dol_syslog(__METHOD__ . " Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], LOG_DEBUG, 0, "_einvoicing");
-					$errormessage = "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . $res['message'];
+				} else {
+					$errormessage = "Failed to retrieve from database the list of flows already processed. ".$this->db->lasterror();
+					$this->errors[] = $errormessage;
 					$results_messages[] = $errormessage;
 					$error_messages[] = $errormessage;
 
+					dol_syslog(__METHOD__ . " Failed to retrieve flows already processed among the list of flows received. ".$this->db->lasterror(), LOG_DEBUG, 0, "_einvoicing");
+					return array('res' => 0, 'messages' => $results_messages, 'errors' => $error_messages);
+				}
+			}
+
+			// Loop on each flow received in list
+			$i = 0;
+			foreach ($results as $flow) {
+				$i++;
+				if (in_array($flow['flowId'], $replay['handled'])) {
+					// Taken again from the queue at the start of this run, and counted there.
+					dol_syslog(__METHOD__ . " #" . $i . " Flow " . $flow['flowId'] . " already replayed by id, discard it.", LOG_DEBUG, 0, "_einvoicing");
+					continue;
+				}
+				if (in_array($flow['flowId'], $alreadyProcessedFlowIds)) {
+					dol_syslog(__METHOD__ . " #" . $i . " Flow " . $flow['flowId'] . " already processed, discard it.", LOG_DEBUG, 0, "_einvoicing");
+					$alreadyExist++;
+					continue;
+				}
+
+				$rescode = '';
+				try {
+					// Process flow
+
+					dol_syslog(__METHOD__ . " #" . $i . " Process flow " . $flow['flowId'], LOG_DEBUG, 0, "_einvoicing");
+
+					// Do a unitary sync of flow $flow['flowId'] instead the global transaction $call_id
+					$res = $this->syncFlow($flow['flowId'], $call_id);
+
+					// If res < 0, rollback
+					if ($res['res'] < 0) {
+						if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && !empty($res['postponeflow'])) {
+							// This flow could not be read, but nothing was stored for it: it stays pending and
+							// the next synchronization will try it again, so no invoice is lost. Report it with
+							// the action to do and carry on, instead of stalling this batch - and every flow
+							// behind it - on a problem that has to be fixed on the access point side anyway.
+							$actions[$res['actioncode']] = array(
+								'actionurl' => ($res['actionurl'] ?? ''),
+								'actioncode' => $res['actioncode'],
+								'action' => $res['action'],
+								// A postponed flow says itself what happened when it can: only the caller knows
+								// whether the document was unreadable or referenced an invoice that is missing.
+								'businessmessage' => (empty($res['businessmessage']) ? $langs->transnoentitiesnoconv("CantReadTheDocumentOfTheImportedInvoice", dol_escape_htmltag((string) $flow['flowId'])) : $res['businessmessage'])
+									. $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help')
+							);
+
+							dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " postponed: " . $res['message'], LOG_WARNING, 0, "_einvoicing");
+							$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . einvoicingSafeMessageHtml((string) $res['message']);
+
+							// Queued, because nothing was stored for this flow: this row is what lets the next run
+							// ask for it by identifier once the window has left it behind.
+							$syncPending->queueFromFlow($flow, $providershort, (string) ($res['actioncode'] ?? ''), (string) ($res['message'] ?? ''), array(), $user, (string) ($res['action'] ?? ''), (array) ($res['actiondata'] ?? array()));
+
+							$postponedFlows++;
+							continue;
+						}
+
+						if (isset($res['action']) && $res['action'] != '') {	// Save business errors if it is
+							$rescode = $res['actioncode'] ?? '0';
+							// Set the result code and label into array $actions.
+							$actions[$rescode] = array(
+								'actionurl' => $res['actionurl'],
+								'actioncode' => ($res['actioncode'] ?? '0'),
+								'action' => $res['action'],
+								'actiondata' => $res['actiondata'] ?? array(),
+							);
+							// Some error return directly the business action to do.
+							if (!empty($res['businessmessage'])) {
+								$actions[$rescode]['businessmessage'] = $res['businessmessage'] . $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+							}
+
+							// Complete the $actions array with the Business error message for common known cases.
+							if ($rescode == 'THIRDPARTY_NOT_FOUND') {
+								$infostring = '';
+								foreach ($res['actiondata'] ?? [] as $datakey => $dataval) {
+									if ($datakey && $dataval && in_array($datakey, array('name', 'email', 'vatnumber', 'idprof1'))) {
+										$transdatakey = ucfirst($datakey);
+										if ($transdatakey == 'Vatnumber') {
+											$transdatakey = 'VATIntraShort';
+										}
+										if ($transdatakey == 'Idprof1') {
+											$transdatakey = 'ProfId1';
+										}
+										$infostring .= ($infostring ? ', ' : '');
+										$infostring .= $langs->transnoentitiesnoconv($transdatakey);
+										$infostring .= ': '.dol_escape_htmltag((string) $dataval);
+									}
+								}
+								$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("CantFindThirdpartyFromTheImportedInvoice", $infostring);
+								// Add technical message in tooltip on the picto
+								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+							}
+							if ($rescode == 'PRODUCT_NOT_FOUND') {
+								$langs->load("products");
+								$infostring = '';
+								if (!empty($res['actiondata']['socid'])) {
+									$socid = $res['actiondata']['socid'];
+									$tmpthirdparty = new Societe($db);
+									$tmpthirdparty->fetch($socid);
+									$infostring .= $langs->transnoentitiesnoconv("Supplier") . ': ' . dol_escape_htmltag((string) $tmpthirdparty->name);
+								}
+								foreach ($res['actiondata'] ?? [] as $datakey => $dataval) {
+									if ($datakey && $dataval && in_array($datakey, array('supplierref', 'label'))) {
+										$transdatakey = ucfirst($datakey);
+										if ($transdatakey == 'Supplierref') {
+											$transdatakey = 'SupplierRef';
+										}
+										if ($transdatakey == 'Label') {
+											$transdatakey = 'ProductLabel';
+										}
+										$infostring .= ($infostring ? ', ' : '');
+										$infostring .= $langs->transnoentitiesnoconv($transdatakey);
+										$infostring .= ': '.dol_escape_htmltag((string) $dataval);
+									}
+								}
+								$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("CantFindProductFromTheImportedInvoice", $infostring);
+								// Add technical message in tooltip on the picto
+								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
+							}
+						}
+						dol_syslog(__METHOD__ . " Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], LOG_DEBUG, 0, "_einvoicing");
+						$errormessage = "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']);
+						$results_messages[] = $errormessage;
+						$error_messages[] = $errormessage;
+
+						$error++;
+					}
+
+					// If res == 0, the flow is stored but not attached to an object: it is still a new flow, so count it as synced
+					if ($res['res'] == 0) {
+						$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " skipped: " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
+						$syncedFlows++;
+						//$lastsuccessfullSyncronizedFlow = $flow['flowId'];
+					}
+
+					// If res == 1, commit and count as synced
+					if ($res['res'] > 0) {
+						$syncedFlows++;
+						//$lastsuccessfullSyncronizedFlow = $flow['flowId'];
+					}
+
+					// A new flow skipped (res == 0, e.g. a life cycle flow) is still recorded, so it counts in the ceiling too
+					if ($res['res'] >= 0) {
+						$newProcessedFlows++;
+					}
+
+					// A flow that finally synchronized (or now already exists) leaves the queue, so its row never
+					// outlives its cause. 'res' is a status, not an id: the invoice is the one booked on the flow's document.
+					if ((getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') || getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE')) && $res['res'] >= 0) {
+						$resolvedElementId = ((($flow['flowDirection'] ?? '') === 'In') ? $this->findSupplierInvoiceByFlowId((string) $flow['flowId']) : 0);
+						$syncPending->resolveByFlowId($flow['flowId'], $providershort, $user, ($resolvedElementId > 0 ? 'invoice_supplier' : ''), $resolvedElementId);
+					}
+				} catch (Exception $e) {
+					$errormessage = "Exception occurred while synchronizing flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . dol_escape_htmltag($e->getMessage());
+					$results_messages[] = $errormessage;
+					$error_messages[] = $errormessage;
 					$error++;
 				}
 
-				// If res == 0, the flow is stored but not attached to an object: it is still a new flow, so count it as synced
-				if ($res['res'] == 0) {
-					$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " skipped: " . $res['message'] . "</span>";
-					$syncedFlows++;
-					//$lastsuccessfullSyncronizedFlow = $flow['flowId'];
+				if ($error > 0) {
+					if (in_array($rescode, array('THIRDPARTY_NOT_FOUND','PRODUCT_NOT_FOUND','DEFAULT_ROUTING_MIXED_UNSET'))) {
+						$results_messages[] = "Aborting synchronization due to a business error. There is a manual action to do.";
+					} else {
+						$results_messages[] = "Aborting synchronization due to errors.";
+					}
+					break;
 				}
 
-				// If res == 1, commit and count as synced
-				if ($res['res'] > 0) {
-					$syncedFlows++;
-					//$lastsuccessfullSyncronizedFlow = $flow['flowId'];
+				// The ceiling counts flows, not batches: checking it only between batches would overshoot it.
+				if ($maxToProcess > 0 && $newProcessedFlows >= $maxToProcess) {
+					break;
 				}
-
-				// A flow that finally synchronized (or now already exists) leaves the queue, so its row never
-				// outlives its cause.
-				if ((getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') || getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE')) && $res['res'] >= 0) {
-					$resolvedElementType = ((($flow['flowDirection'] ?? '') === 'In') ? 'invoice_supplier' : '');
-					$syncPending->resolveByFlowId($flow['flowId'], $providershort, $user, $resolvedElementType, ($res['res'] > 0 ? (int) $res['res'] : 0));
-				}
-			} catch (Exception $e) {
-				$errormessage = "Exception occurred while synchronizing flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . dol_escape_htmltag($e->getMessage());
-				$results_messages[] = $errormessage;
-				$error_messages[] = $errormessage;
-				$error++;
 			}
 
 			if ($error > 0) {
-				if (in_array($rescode, array('THIRDPARTY_NOT_FOUND','PRODUCT_NOT_FOUND','DEFAULT_ROUTING_MIXED_UNSET'))) {
-					$results_messages[] = "Aborting synchronization due to a business error. There is a manual action to do.";
-				} else {
-					$results_messages[] = "Aborting synchronization due to errors.";
-				}
 				break;
+			}
+			if ($maxToProcess > 0 && $newProcessedFlows >= $maxToProcess) {
+				break;
+			}
+			if (count($results) < $effectiveLimit) {		// Short batch: the window is exhausted
+				break;
+			}
+
+			// updatedAt is not unique, so the cursor stops just before the last timestamp of the batch: those
+			// flows come back with their siblings that did not fit, and the lookup above discards the ones
+			// already handled. Costs one overlap, never skips a flow.
+			$lastKey = self::updatedAtSortKey(end($results)['updatedAt'] ?? '');
+			$previousCursor = '';
+			foreach ($results as $resultFlow) {
+				if (self::updatedAtSortKey($resultFlow['updatedAt'] ?? '') < $lastKey) {
+					$previousCursor = $resultFlow['updatedAt'];
+				}
+			}
+			if ($previousCursor !== '') {
+				$cursor = $previousCursor;
+			} else {
+				// A full batch sharing one timestamp cannot be stepped back from without standing still.
+				dol_syslog(__METHOD__ . " A whole batch of " . count($results) . " flows shares updatedAt " . $results[0]['updatedAt'] . ", moving the cursor onto it.", LOG_WARNING, 0, "_einvoicing");
+				$results_messages[] = "A whole batch shares the timestamp " . $results[0]['updatedAt'] . ", raise EINVOICING_FLOWS_SYNC_CALL_SIZE if flows are missing.";
+				$cursor = end($results)['updatedAt'];
 			}
 		}
 
@@ -1286,7 +1346,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 		);
 
 		if ($response['status_code'] != 200) {
-			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to retrieve flow metadata for flowId: " . $flowId);
+			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to retrieve flow metadata for flowId: " . dol_escape_htmltag((string) $flowId));
 		}
 
 		// Process flow data
@@ -1294,7 +1354,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 		try {
 			$flowData = json_decode($response['response'], true);
 		} catch (Exception $e) {
-			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to parse the json answer for flowId: " . $flowId);
+			return array('res' => -1, 'message' => "ERROR_FLOW_METADATA Failed to parse the json answer for flowId: " . dol_escape_htmltag((string) $flowId));
 		}
 
 		$provider = getDolGlobalString('EINVOICING_PDP');
@@ -1353,7 +1413,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 				if (!empty($document->tracking_idref)) {
 					$res = $factureObj->fetch(0, $document->tracking_idref);
 					if ($res < 0) {
-						return array('res' => -1, 'message' => "ERROR_FETCH_INVOICE Failed to fetch customer invoice for flowId: " . $flowId);
+						return array('res' => -1, 'message' => "ERROR_FETCH_INVOICE Failed to fetch customer invoice for flowId: " . dol_escape_htmltag((string) $flowId));
 					} elseif ($res == 0) {
 						$returnRes = 1;
 						$returnMessage = 'Source invoice not found for '.$document->flow_id;
@@ -1415,7 +1475,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					return array(
 						'res' => -1,
 						'postponeflow' => 1,
-						'message' => $errorcode . " No document this module can read for SupplierInvoice flow (flowId: " . $flowId . ") - " . implode(' | ', $importable['attempts']),
+						'message' => $errorcode . " No document this module can read for SupplierInvoice flow (flowId: " . dol_escape_htmltag((string) $flowId) . ") - " . implode(' | ', $importable['attempts']),
 						'actioncode' => 'CONVERSION_FORMAT_NOT_SUPPORTED',
 						'actionurl' => '',
 						'action' => $action,
@@ -1452,7 +1512,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					if ($res['res'] < 0) {
 						$retarray = array(
 							'res' => -1,
-							'message' => "Failed to create supplier invoice from E-invoice document for flowId: " . $flowId . ". " . $res['message']
+							'message' => "Failed to create supplier invoice from E-invoice document for flowId: " . dol_escape_htmltag((string) $flowId) . ". " . einvoicingSafeMessageHtml((string) $res['message'])
 						);
 						$retarray['actioncode'] = $res['actioncode'] ?? null;
 						$retarray['actionurl'] = $res['actionurl'] ?? null;
@@ -1493,7 +1553,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 
 						//return array('res' => 0, 'message' => "supplier invoice already exists for flowId: " . $flowId . ". " . $res['message']);
 						$returnRes = 1;		// If invoice did already exists, we process one more line from list of flows, so we must return 1, even if nothing was done.
-						$returnMessage = "Supplier invoice " . $supplierInvoiceObj->ref . " created or already existing for flowId: " . $flowId . ". " . $res['message'];
+						$returnMessage = "Supplier invoice " . $supplierInvoiceObj->ref . " created or already existing for flowId: " . dol_escape_htmltag((string) $flowId) . ". " . einvoicingSafeMessageHtml((string) $res['message']);
 					}
 				} catch (Exception $e) {
 					$exceptionmessage = $e->getMessage();
@@ -1549,11 +1609,11 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					return array(
 						'res' => -1,
 						'postponeflow' => 1,
-						'message' => "Failed to retrieve flow details (neither 'Original' nor 'Converted' document) for flowId: " . $flowId,
+						'message' => "Failed to retrieve flow details (neither 'Original' nor 'Converted' document) for flowId: " . dol_escape_htmltag((string) $flowId),
 						'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 						'actionurl' => '',
 						'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-						'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+						'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 					);
 				}
 				$cdarXml = $flowResponse['response'];
@@ -1602,11 +1662,11 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 						return array(
 							'res' => -1,
 							'postponeflow' => 1,
-							'message' => "FlowId " . $flowId . " - Failed to fetch customer invoice using CDAR IssuerAssignedID/ref: " . $issuerAssignedID,
+							'message' => "FlowId " . dol_escape_htmltag((string) $flowId) . " - Failed to fetch customer invoice using CDAR IssuerAssignedID/ref: " . dol_escape_htmltag((string) $issuerAssignedID),
 							'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 							'actionurl' => '',
 							'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-							'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+							'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 						);
 					}
 					if ($factureObj->entity && $factureObj->entity != $conf->entity) {
@@ -1668,7 +1728,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 									'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 									'actionurl' => '',
 									'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-									'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+									'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 								);
 							}
 						} else {
@@ -1747,11 +1807,11 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					return array(
 						'res' => -1,
 						'postponeflow' => 1,
-						'message' => "FlowId " . $flowId . " - Error processing CDAR document - " . $e->getMessage(),
+						'message' => "FlowId " . dol_escape_htmltag((string) $flowId) . " - Error processing CDAR document - " . dol_escape_htmltag($e->getMessage()),
 						'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 						'actionurl' => '',
 						'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-						'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+						'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 					);
 				}
 

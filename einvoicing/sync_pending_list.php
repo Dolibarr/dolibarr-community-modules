@@ -68,6 +68,7 @@ if (!$res) {
 include_once DOL_DOCUMENT_ROOT.'/core/class/html.form.class.php'; // @phpstan-ignore includeOnce.fileNotFound
 include_once DOL_DOCUMENT_ROOT.'/core/lib/date.lib.php'; // @phpstan-ignore includeOnce.fileNotFound
 dol_include_once('/einvoicing/class/einvoicingsyncpending.class.php');
+dol_include_once('einvoicing/lib/einvoicing.lib.php');
 
 // Load translation files required by the page
 $langs->loadLangs(array("einvoicing@einvoicing", "admin", "other", "bills", "products", "companies"));
@@ -200,7 +201,9 @@ if ($action == 'confirm_retry' && $rowid > 0 && $permissiontowrite && $confirm =
 		} else {
 			$syncres = $provider->syncFlow($object->flow_id, null);
 			if (is_array($syncres) && isset($syncres['res']) && $syncres['res'] >= 0) {
-				$object->resolveByFlowId($object->flow_id, $object->provider, $user);
+				// Keep the link to the supplier invoice booked on the flow's document, as the scheduled sync does.
+				$elementId = $provider->findSupplierInvoiceByFlowId((string) $object->flow_id);
+				$object->resolveByFlowId($object->flow_id, $object->provider, $user, ($elementId > 0 ? 'invoice_supplier' : ''), $elementId);
 				setEventMessages($langs->trans("FlowSynchronizedAndResolved", $object->flow_id), null, 'mesgs');
 			} else {
 				// Still needs a manual action: refresh the queued row (attempt counter, last message).
@@ -325,7 +328,8 @@ if ($action == 'confirm_linkthirdparty' && $rowid > 0 && $permissiontowrite) {
 				} else {
 					$syncres = $provider->syncFlow($object->flow_id, null);
 					if (is_array($syncres) && isset($syncres['res']) && $syncres['res'] >= 0) {
-						$object->resolveByFlowId($object->flow_id, $object->provider, $user);
+						$elementId = $provider->findSupplierInvoiceByFlowId((string) $object->flow_id);
+						$object->resolveByFlowId($object->flow_id, $object->provider, $user, ($elementId > 0 ? 'invoice_supplier' : ''), $elementId);
 						setEventMessages($langs->trans("ThirdpartyLinkedAndFlowSynchronized", $soc->name, $object->flow_id), null, 'mesgs');
 					} else {
 						$stillmsg = (is_array($syncres) && !empty($syncres['message'])) ? $syncres['message'] : '';
@@ -769,10 +773,15 @@ while ($i < $imaxinloop) {
 		}
 		if (!empty($obj->reason_message)) {
 			// The protocol builds this message with <br> separators (CIIProtocol). Keep them so the tooltip
-			// shows real line breaks instead of literal "<br>"; every other tag stays escaped (only <br> passes).
-			$tip .= '<br><br>'.dol_escape_htmltag($obj->reason_message, 1, 1, 'br');
+			// shows real line breaks instead of literal "<br>"; every other tag stays escaped. The message is
+			// also stored from a synchronization and can carry values read from a received e-invoice, so
+			// nothing else than the plain line and bold tags may pass.
+			$tip .= '<br><br>'.einvoicingSafeMessageHtml($obj->reason_message);
 		}
-		print $form->textwithpicto('<span class="badge badge-status1 badge-status">'.dol_escape_htmltag($short).'</span>', $tip, 1, 'warning');
+		// The title is passed already escaped ($noencodehtmltext = 1) and fully escaped for an attribute:
+		// the core tooltip library renders the title content back as HTML, and its own escaping would
+		// keep <span> tags with their attributes.
+		print $form->textwithpicto('<span class="badge badge-status1 badge-status">'.dol_escape_htmltag($short).'</span>', einvoicingHtmlForAttribute($tip), 1, 'warning', '', 1);
 	}
 	print '</td>';
 	// Manual action: only the icons (create / associate an existing product / set a default one), on one
@@ -791,7 +800,7 @@ while ($i < $imaxinloop) {
 			$lbl = !empty($meta['label']) ? $langs->trans($meta['label']) : ($act['text'] !== '' ? $act['text'] : $icon);
 			$hlp = !empty($meta['help']) ? $langs->trans($meta['help']) : '';
 			$tip = dol_escape_htmltag('<b>'.$lbl.'</b>'.($hlp ? "\n".$hlp : ''), 1, 1);
-			print '<a class="classfortooltip" href="'.dol_escape_htmltag($act['url']).'" target="_blank" title="'.$tip.'">'.img_picto('', $icon).'</a>';
+			print '<a class="classfortooltip" href="'.dol_escape_htmltag(einvoicingSafeLinkUrl($act['url'])).'" target="_blank" title="'.$tip.'">'.img_picto('', $icon).'</a>';
 			$hasactions = true;
 		}
 	} elseif (!empty($data) && isset($data[0]) && is_array($data[0]) && isset($data[0]['key'])) {
@@ -803,7 +812,7 @@ while ($i < $imaxinloop) {
 			$lbl = !empty($meta['label']) ? $langs->trans($meta['label']) : (!empty($act['label']) ? $act['label'] : $act['key']);
 			$hlp = !empty($meta['help']) ? $langs->trans($meta['help']) : '';
 			$tip = dol_escape_htmltag('<b>'.$lbl.'</b>'.($hlp ? "\n".$hlp : ''), 1, 1);
-			print '<a class="classfortooltip" href="'.dol_escape_htmltag($act['url']).'" target="_blank" title="'.$tip.'">'.img_picto('', $meta['icon']).'</a>';
+			print '<a class="classfortooltip" href="'.dol_escape_htmltag(einvoicingSafeLinkUrl($act['url'])).'" target="_blank" title="'.$tip.'">'.img_picto('', $meta['icon']).'</a>';
 			$hasactions = true;
 		}
 	}

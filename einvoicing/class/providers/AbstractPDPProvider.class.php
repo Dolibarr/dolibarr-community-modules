@@ -668,6 +668,45 @@ abstract class AbstractPDPProvider
 	}
 
 	/**
+	 * Tell whether a document would be accepted by the import, running the same checks as fetchImportableFlowDocument().
+	 * Used by the developer tools to test a file without fetching it from the access point.
+	 *
+	 * @param	string			$content			Raw document (PDF or XML)
+	 * @param	ProtocolManager	$protocolManager	Protocol factory used to recognize the document
+	 * @return	array{readable:bool,protocol_name:string,payload_name:string,payload:string,reason:string}	Result of the checks
+	 */
+	public function checkImportableContent($content, $protocolManager)
+	{
+		$result = array('readable' => false, 'protocol_name' => '', 'payload_name' => '', 'payload' => '', 'reason' => '');
+
+		$protocolName = $protocolManager->detectProtocolFromContent($content);
+		if (empty($protocolName)) {
+			$result['reason'] = "unrecognized syntax";
+			return $result;
+		}
+		$result['protocol_name'] = $protocolName;
+
+		$protocol = $protocolManager->getProtocol($protocolName);
+		if (empty($protocol)) {
+			$result['reason'] = $protocolName . " is not supported";
+			return $result;
+		}
+
+		$payloadReason = '';
+		$payload = $this->readableInvoicePayload($content, $protocol, $protocolManager, $payloadReason);
+		if ($payload === null) {
+			$result['reason'] = $protocolName . " but " . $payloadReason;
+			return $result;
+		}
+
+		$result['readable'] = true;
+		$result['payload'] = $payload;
+		$result['payload_name'] = (string) $protocolManager->detectProtocolFromContent($payload);
+
+		return $result;
+	}
+
+	/**
 	 * Send a sample electronic invoice for testing purposes.
 	 * This function generates a sample invoice and sends it to PDP
 	 *
@@ -1182,9 +1221,10 @@ abstract class AbstractPDPProvider
 			$message = (string) ($res['message'] ?? '');
 
 			if (($res['res'] ?? -1) >= 0) {
-				// Only the element type: what syncFlow() answers is a status, never the id of what it created.
+				// What syncFlow() answers is a status, never an id: the invoice is the one booked on the flow's document.
 				$elementtype = ((($row->flow_direction ?? '') === 'In') ? 'invoice_supplier' : '');
-				$syncPending->resolveByFlowId((string) $row->flow_id, $providershort, $user, $elementtype);
+				$elementid = ($elementtype !== '' ? $this->findSupplierInvoiceByFlowId((string) $row->flow_id) : 0);
+				$syncPending->resolveByFlowId((string) $row->flow_id, $providershort, $user, $elementtype, $elementid);
 				$replay['imported']++;
 				dol_syslog(__METHOD__ . " Flow " . $row->flow_id . " taken again by id and synchronized: " . $message, LOG_WARNING, 0, "_einvoicing");
 				$results_messages[] = "Flow " . dol_escape_htmltag((string) $row->flow_id) . ", waiting since " . $waitingsince . ", has just been synchronized: " . $message;
@@ -1746,7 +1786,7 @@ abstract class AbstractPDPProvider
 	 * @param	string	$flowTrackingId		trackingId carried by the incoming flow's own metadata, empty when unusable
 	 * @return	int							Supplier invoice id, 0 when that flow is not booked on one (or the trackingId does not identify a flow)
 	 */
-	protected function findSupplierInvoiceByFlowId($flowTrackingId)
+	public function findSupplierInvoiceByFlowId($flowTrackingId)
 	{
 		global $db;
 

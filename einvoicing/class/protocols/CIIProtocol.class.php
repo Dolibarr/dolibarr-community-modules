@@ -45,6 +45,7 @@ dol_include_once('einvoicing/class/protocols/AbstractProtocol.class.php');
 dol_include_once('einvoicing/class/protocols/CommonProtocol.class.php');
 dol_include_once('einvoicing/class/einvoicing.class.php');
 dol_include_once('einvoicing/class/utils/EmbeddedXmlReader.class.php');
+dol_include_once('einvoicing/class/utils/ReceivedXmlLoader.class.php');
 dol_include_once('einvoicing/class/utils/SupplierInvoiceHelper.class.php');
 dol_include_once('einvoicing/lib/einvoicing.lib.php');
 
@@ -341,7 +342,7 @@ class CIIProtocol extends AbstractProtocol
 			'linePeriodStart' => './ram:SpecifiedLineTradeSettlement/ram:BillingSpecifiedPeriod/ram:StartDateTime/udt:DateTimeString',
 			'linePeriodEnd' => './ram:SpecifiedLineTradeSettlement/ram:BillingSpecifiedPeriod/ram:EndDateTime/udt:DateTimeString',
 
-			'additionalRefDocs' => '__MULTI__./ram:SpecifiedLineTradeSettlement/ram:AdditionalReferencedDocument',
+			'additionalRefDocs' => '__MULTI__./ram:SpecifiedLineTradeSettlement/ram:AdditionalReferencedDocument|./ram:SpecifiedLineTradeSettlement/ram:InvoiceReferencedDocument',
 
 			'isDepositLine' => false,
 			'depositInvoiceRef' => 'NA',
@@ -798,6 +799,22 @@ class CIIProtocol extends AbstractProtocol
 		$rang = (int) $supplierInvoice->line_max();
 
 		foreach ($supplierInvoice->lines as $i => $val) {
+			// A deposit deduction line carries fk_remise_except: delegate to insert_discount() so Dolibarr
+			// inserts the negative (DEPOSIT) line AND calls DiscountAbsolute::link_to_invoice() to mark the credit consumed.
+			if (!empty($supplierInvoice->lines[$i]->fk_remise_except) && $supplierInvoice->lines[$i]->fk_remise_except > 0) {
+				$currentSupplierInvoice = new FactureFournisseur($this->db);
+				if ($currentSupplierInvoice->fetch((int) $supplierInvoice->id) <= 0) {
+					return false;
+				}
+				$res = $currentSupplierInvoice->insert_discount((int) $supplierInvoice->lines[$i]->fk_remise_except);
+				if ($res < 0) {
+					dol_syslog(__METHOD__ . ' Failed to insert deposit discount ' . ((int) $supplierInvoice->lines[$i]->fk_remise_except) . ' into supplier invoice ' . ((int) $supplierInvoice->id) . ': ' . $currentSupplierInvoice->error, LOG_ERR);
+					return false;
+				}
+				$rang = (int) $supplierInvoice->line_max();
+				continue;
+			}
+
 			$sql = 'INSERT INTO '.MAIN_DB_PREFIX.'facture_fourn_det (fk_facture_fourn, special_code, fk_remise_except)';
 			/** @phan-suppress-next-line PhanUndeclaredProperty */
 			$sql .= " VALUES (".((int) $supplierInvoice->id).", ".((int) $supplierInvoice->lines[$i]->special_code).", ".($supplierInvoice->lines[$i]->fk_remise_except > 0 ? ((int) $supplierInvoice->lines[$i]->fk_remise_except) : 'NULL').')';
@@ -812,7 +829,12 @@ class CIIProtocol extends AbstractProtocol
 					/** @phan-suppress-next-line PhanDeprecatedProperty */
 					$supplierInvoice->lines[$i]->desc ? $supplierInvoice->lines[$i]->desc : $supplierInvoice->lines[$i]->description,
 					$supplierInvoice->lines[$i]->subprice,
-					(float) ($supplierInvoice->lines[$i]->tva_tx.($supplierInvoice->lines[$i]->vat_src_code ? ' ('.$supplierInvoice->lines[$i]->vat_src_code.')' : '')),
+					// Casting to (float) here used to drop everything from the first non-numeric character
+					// on, silently discarding the vat_src_code suffix updateline() parses out with
+					// preg_match('/\((.*)\)/') (fournisseur.facture.class.php). The core takes $vatrate as a
+					// plain untyped argument for this reason; only the phan stub narrows it to float.
+					/** @phan-suppress-next-line PhanTypeMismatchArgument */
+					$supplierInvoice->lines[$i]->tva_tx.($supplierInvoice->lines[$i]->vat_src_code ? ' ('.$supplierInvoice->lines[$i]->vat_src_code.')' : ''),
 					$supplierInvoice->lines[$i]->localtax1_tx,
 					$supplierInvoice->lines[$i]->localtax2_tx,
 					$supplierInvoice->lines[$i]->qty,
@@ -1332,14 +1354,14 @@ class CIIProtocol extends AbstractProtocol
 				? DOL_URL_ROOT.'/fourn/facture/card.php?id='.$conflictingId
 				: DOL_URL_ROOT.'/fourn/facture/list.php?search_refsupplier='.urlencode($parsedHeader['documentno'] ?? '').'&socid='.(int) $socId;
 
-			$action = $langs->trans('FixTheAmountOrModifySupplierRef', $langs->transnoentitiesnoconv("EInvRefSupplierBill"), $parsedHeader['documentno'] ?? '', $langs->trans("Duplicate"));
+			$action = $langs->transnoentitiesnoconv('FixTheAmountOrModifySupplierRef', $langs->transnoentitiesnoconv("EInvRefSupplierBill"), dol_escape_htmltag((string) ($parsedHeader['documentno'] ?? '')), $langs->trans("Duplicate"));
 			$action .= ' <a class="butAction small smallpaddingimp nomarginleft" href="' . $modifyurl . '" target="_blank">';
 			$action .= '<i class="fas fa-pen"></i> ';
 			$action .= $langs->trans('ModifySupplierInvoice');
 			$action .= '</a>';
 
 			$message = $conflictingId > 0
-				? $langs->trans('SupplierInvoiceBadAmountDetail', $parsedHeader['documentno'] ?? '', price($conflictingTotal), price($announcedTotalTtc))
+				? $langs->transnoentitiesnoconv('SupplierInvoiceBadAmountDetail', dol_escape_htmltag((string) ($parsedHeader['documentno'] ?? '')), price($conflictingTotal), price($announcedTotalTtc))
 				: SupplierInvoiceHelper::refLookupErrorMessage($supplierInvoiceId, $parsedHeader['documentno'] ?? '', 'while checking whether it was already imported');
 
 			// Nothing is stored while the reference stays ambiguous, so the flow is postponed rather
@@ -1349,7 +1371,7 @@ class CIIProtocol extends AbstractProtocol
 				'res' => -1,
 				'postponeflow' => 1,
 				'message' => $message,
-				'businessmessage' => $langs->trans('SupplierInvoiceFoundButWithdifferentAmount', $parsedHeader['documentno'] ?? '', $parsedHeader['grandTotalAmount'] ?? 0),
+				'businessmessage' => $langs->transnoentitiesnoconv('SupplierInvoiceFoundButWithdifferentAmount', dol_escape_htmltag((string) ($parsedHeader['documentno'] ?? '')), $parsedHeader['grandTotalAmount'] ?? 0),
 				'actioncode' => 'SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT',
 				'actionurl' => 'none',
 				'actiondata' => array('supplierref' => $parsedHeader['documentno'], 'socid' => (int) $socId, 'expectedamount' => $announcedTotalTtc, 'existinginvoiceid' => $conflictingId, 'existingamount' => $conflictingTotal),
@@ -1826,12 +1848,12 @@ class CIIProtocol extends AbstractProtocol
 							continue;
 						}
 
-						// Unqualified, and the document declares a deposit still to attach: stepping over it
-						// would import an invoice short of its deduction. The flow is postponed - nothing is
-						// stored, syncFlow() rolls back, and the next run takes it again, the way BG-3 is
-						// already handled at document level. An invoice the vendor cashed in himself
-						// announces no deposit here, and waiting for one would wait for ever.
-						if ($this->depositAnnouncedByDocument($parsedHeader) > 0) {
+						// Unqualified, and the document declares a deposit still to attach (either via BT-113 or via
+						// an explicit EXT-FR-FE-BG-06 deposit reference TypeCode 386 on a non-already-paid framework):
+						// stepping over it would import an invoice short of its deduction. The flow is postponed.
+						$framework = strtoupper(trim((string) ($parsedHeader['businessProcessId'] ?? '')));
+						$isAlreadyPaidFramework = in_array($framework, array('B2', 'S2', 'M2'), true);
+						if ($this->depositAnnouncedByDocument($parsedHeader) > 0 || ((string) $lineRefDocType === '386' && !$isAlreadyPaidFramework)) {
 							return $this->postponeForMissingLineDocument((string) $lineRefDocId, (string) $parsedLine['lineid'], (int) $parsedLine['supplierId'], $parsedHeader);
 						}
 
@@ -1855,7 +1877,8 @@ class CIIProtocol extends AbstractProtocol
 						if ($linkedObject->type == FactureFournisseur::TYPE_DEPOSIT) {
 							$is_deposit_line = 1;
 
-							$depositDiscountRes = $this->getOrCreateDepositDiscount($linkedObject);
+							$expectedTvaTx = isset($parsedLine['rateApplicablePercent']) ? (float) $parsedLine['rateApplicablePercent'] : null;
+							$depositDiscountRes = $this->getOrCreateDepositDiscount($linkedObject, $expectedTvaTx, $remise_already_used_line_level_ids);
 							if ($depositDiscountRes['res'] < 0) {
 								return $depositDiscountRes;
 							}
@@ -1948,6 +1971,10 @@ class CIIProtocol extends AbstractProtocol
 			$line->qty = (float) $parsedLine['billedquantity'];
 			$line->subprice = $line->subprice ?? $this->resolveLineUnitPrice($parsedLine);
 			$line->tva_tx = (float) $parsedLine['rateApplicablePercent'];
+			// BT-151 (categoryCode) tells apart two groups sharing a rate - typically E (exempt) and O (out of
+			// scope), both at 0% - that would otherwise merge into one basis the comparison cannot split back
+			// (issue: two 0% breakdown groups compared against their merged Dolibarr total).
+			$line->vat_src_code = trim((string) ($parsedLine['categoryCode'] ?? ''));
 			$line->total_ht = (float) $parsedLine['lineTotalAmount'];
 			$line->total_tva = $parsedLine['calculatedAmount'] ?? 0;
 			$line->total_ttc = $parsedLine['lineTotalAmount'] + ($parsedLine['calculatedAmount'] ?? 0);
@@ -2093,14 +2120,9 @@ class CIIProtocol extends AbstractProtocol
 	 */
 	private function initXPath($xml)
 	{
-		$doc = new \DOMDocument();
-		$previous = libxml_use_internal_errors(true);
-		if (!$doc->loadXML(self::stripStrayXmlDeclarations($xml))) {
-			$error = libxml_get_last_error();
-			dol_syslog(__METHOD__ . ' received XML is not well formed: ' . ($error ? trim($error->message) . ' (line ' . $error->line . ')' : 'unknown error'), LOG_ERR, 0, '_einvoicing');
-		}
-		libxml_clear_errors();
-		libxml_use_internal_errors($previous);
+		// Every received document goes through the loader: a DOCTYPE is refused (entity expansion
+		// can exhaust the synchronization) and the parse never opens a network connection.
+		$doc = ReceivedXmlLoader::loadString(self::stripStrayXmlDeclarations($xml), __METHOD__);
 
 		$xpath = new \DOMXPath($doc);
 		$xpath->registerNamespace('rsm', 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100');
@@ -2832,6 +2854,10 @@ class CIIProtocol extends AbstractProtocol
 						'name' => $this->getXPathValue($xpath, 'ram:Name', $n),
 						'referenceTypeCode' => $this->getXPathValue($xpath, 'ram:ReferenceTypeCode', $n),
 						'uriid' => $this->getXPathValue($xpath, 'ram:URIID', $n),
+						'issueDate' => $this->normDate(
+							$this->getXPathValue($xpath, 'ram:FormattedIssueDateTime/qdt:DateTimeString', $n)
+								?? $this->getXPathValue($xpath, 'ram:IssueDateTime/udt:DateTimeString', $n)
+						),
 					];
 					break;
 
@@ -4767,6 +4793,10 @@ class CIIProtocol extends AbstractProtocol
 			return;
 		}
 
+		if ($this->carryExtendedGrandTotalGap($invoice, $parsedHeader, $announcedTva, $announcedTtc, $return_messages)) {
+			return;
+		}
+
 		SupplierInvoiceHelper::flagTotalsMismatch($supplierInvoiceId, $announcedTva, $announcedTtc, null, null, $lineTotalContradiction);
 
 		$langs->load('einvoicing@einvoicing');
@@ -4841,6 +4871,48 @@ class CIIProtocol extends AbstractProtocol
 		SupplierInvoiceHelper::noteVatRoundedPerLine($supplierInvoiceId, (float) $announcedTva, $tva);
 		$return_messages[] = $langs->trans('EInvoiceImportVatRoundedPerLine', price2num($tva, 'MT'), price2num($announcedTva, 'MT'));
 		dol_syslog(__METHOD__ . ' Invoice ' . $supplierInvoiceId . ' keeps the VAT rounded per line (' . $tva . '), its EXTENDED document announcing ' . $announcedTva . ' rounded per rate', LOG_DEBUG);
+
+		return true;
+	}
+
+	/**
+	 * Carry on a rounding line the gap an EXTENDED document tolerates between BT-112 and BT-109 plus BT-110.
+	 *
+	 * Only an invoice that already totals BT-110 and BT-112 less that gap gets the line: any other
+	 * difference is a line read wrong, and it stays reported.
+	 *
+	 * @param	FactureFournisseur	$invoice			The invoice the import has just built
+	 * @param	array<string,mixed>	$parsedHeader		Header data of the received document
+	 * @param	float				$announcedTva		BT-110 of the document
+	 * @param	float				$announcedTtc		What the invoice is expected to total
+	 * @param	array<int,string>	$return_messages	Messages of the import, completed here
+	 * @return	bool									True when the invoice now totals what the document announces
+	 */
+	protected function carryExtendedGrandTotalGap(FactureFournisseur $invoice, array $parsedHeader, $announcedTva, $announcedTtc, array &$return_messages): bool
+	{
+		global $langs;
+
+		$gap = SupplierInvoiceHelper::extendedGrandTotalGap($parsedHeader);
+		if ($gap == 0.0 || !SupplierInvoiceHelper::totalsAgreeWithDocument($invoice, $announcedTva, (float) $announcedTtc - $gap)) {
+			return false;
+		}
+
+		if (!$this->writeRoundingLine((int) $invoice->id, $this->newRoundingLine($gap), $parsedHeader)) {
+			return false;
+		}
+		if ($invoice->fetch((int) $invoice->id) <= 0) {
+			dol_syslog(__METHOD__ . ' Cannot reload invoice id=' . $invoice->id . ' after carrying its grand total gap', LOG_ERR);
+			return false;
+		}
+		if (!SupplierInvoiceHelper::totalsAgreeWithDocument($invoice, $announcedTva, $announcedTtc)) {
+			return false;
+		}
+
+		SupplierInvoiceHelper::clearTotalsMismatch((int) $invoice->id);
+
+		$langs->load('einvoicing@einvoicing');
+		$return_messages[] = $langs->trans('EInvoiceImportGrandTotalGapCarried', price2num($announcedTtc, 'MT'), price2num($gap, 'MT'));
+		dol_syslog(__METHOD__ . ' Invoice ' . $invoice->id . ' carries the gap of ' . $gap . ' its EXTENDED document announces between BT-112 and BT-109 + BT-110', LOG_DEBUG);
 
 		return true;
 	}
@@ -5045,24 +5117,14 @@ class CIIProtocol extends AbstractProtocol
 	 */
 	protected function createRoundingLine($supplierInvoiceId, array $parsedHeader, array &$return_messages): array
 	{
-		global $db, $langs;
+		global $langs;
 
 		$roundingLine = $this->buildRoundingLine($parsedHeader);
 		if ($roundingLine === null) {
 			return ['res' => 1];
 		}
 
-		// Same writer as the document level charges: FactureFournisseur::addline() moved between the
-		// supported cores, and the invoice is handed only the line to add.
-		$carrier = new FactureFournisseur($db);
-		if ($carrier->fetch((int) $supplierInvoiceId) <= 0) {
-			return ['res' => -1, 'message' => 'Failed to reload the supplier invoice to add the rounding amount of its document'];
-		}
-		// The core documents that property as CommonInvoiceLine[] while its own writer fills it with
-		// SupplierInvoiceLine, which extends CommonObjectLine. Same assignment as the charge lines above.
-		$carrier->lines = array($roundingLine);	// @phpstan-ignore assign.propertyType
-
-		if (!$this->createSupplierInvoiceLinesIntoDatabase($carrier, SupplierInvoiceHelper::announcedTotalTtc($parsedHeader))) {
+		if (!$this->writeRoundingLine((int) $supplierInvoiceId, $roundingLine, $parsedHeader)) {
 			return ['res' => -1, 'message' => 'Failed to add the rounding amount of the received document as an invoice line'];
 		}
 
@@ -5070,6 +5132,32 @@ class CIIProtocol extends AbstractProtocol
 		$return_messages[] = $langs->trans('EInvoiceImportRoundingLineAdded', price2num($roundingLine->subprice, 'MT'));
 
 		return ['res' => 1];
+	}
+
+	/**
+	 * Add a rounding line to a supplier invoice being imported.
+	 *
+	 * @param	int						$supplierInvoiceId	Id of the invoice being imported
+	 * @param	SupplierInvoiceLine		$roundingLine		The line to add
+	 * @param	array<string,mixed>		$parsedHeader		Header data of the received document
+	 * @return	bool										True on success
+	 */
+	protected function writeRoundingLine(int $supplierInvoiceId, SupplierInvoiceLine $roundingLine, array $parsedHeader): bool
+	{
+		global $db;
+
+		// Same writer as the document level charges: FactureFournisseur::addline() moved between the
+		// supported cores, and the invoice is handed only the line to add.
+		$carrier = new FactureFournisseur($db);
+		if ($carrier->fetch($supplierInvoiceId) <= 0) {
+			dol_syslog(__METHOD__ . ' Cannot reload invoice id=' . $supplierInvoiceId . ' to add a rounding line', LOG_ERR);
+			return false;
+		}
+		// The core documents that property as CommonInvoiceLine[] while its own writer fills it with
+		// SupplierInvoiceLine, which extends CommonObjectLine. Same assignment as the charge lines above.
+		$carrier->lines = array($roundingLine);	// @phpstan-ignore assign.propertyType
+
+		return $this->createSupplierInvoiceLinesIntoDatabase($carrier, SupplierInvoiceHelper::announcedTotalTtc($parsedHeader));
 	}
 
 	/**
@@ -5084,19 +5172,30 @@ class CIIProtocol extends AbstractProtocol
 	 */
 	protected function buildRoundingLine(array $parsedHeader)
 	{
-		global $db, $langs;
-
 		$rounding = SupplierInvoiceHelper::documentRoundingAmount($parsedHeader);
 		if (einvoicingAmountsEqual($rounding, 0.0)) {
 			return null;
 		}
+
+		return $this->newRoundingLine($rounding);
+	}
+
+	/**
+	 * A line out of every taxable base, marked so that every per-rate comparison leaves it out.
+	 *
+	 * @param	float	$amount		Amount of the line, with the sign of the document
+	 * @return	SupplierInvoiceLine
+	 */
+	protected function newRoundingLine(float $amount)
+	{
+		global $db, $langs;
 
 		$langs->load('einvoicing@einvoicing');
 
 		$line = new SupplierInvoiceLine($db);
 		$line->desc = $langs->transnoentitiesnoconv('EInvoicingRoundingAmount');
 		$line->qty = 1;
-		$line->subprice = $rounding;
+		$line->subprice = $amount;
 		$line->tva_tx = 0;
 		$line->product_type = 1;	// A rounding is no stocked good
 		$line->remise_percent = 0;
@@ -5172,30 +5271,64 @@ class CIIProtocol extends AbstractProtocol
 	}
 
 	/**
-	 * Get an existing Dolibarr discount exception linked to a deposit (acompte) supplier invoice,
+	 * Get an existing available Dolibarr discount exception linked to a deposit (acompte) supplier invoice,
 	 * or create it by grouping the deposit invoice's lines by VAT rate.
 	 *
 	 * Shared by both the line-level and document-level deposit handling blocks of
 	 * doCreateSupplierInvoiceFromSource(), in both CIIProtocol and FacturXProtocol (which inherits
 	 * this method): the exact same logic was duplicated 4 times before being extracted here.
 	 *
-	 * @param FactureFournisseur $linkedObject The deposit (TYPE_DEPOSIT) supplier invoice referenced by the final invoice
+	 * @param FactureFournisseur $linkedObject       The deposit (TYPE_DEPOSIT) supplier invoice referenced by the final invoice
+	 * @param ?float             $expectedTvaTx      Optional VAT rate expected by the referencing line, to pick the matching discount
+	 * @param int[]              $excludeDiscountIds Discount row IDs already queued at line level in the current import
 	 * @return array{res:int<-1,1>, message?:string, fkRemise?:int} 'res' 1 on success with 'fkRemise', -1 on error with 'message'
 	 *
 	 * @phan-suppress PhanDeprecatedProperty  Same as createHeaderDiscounts(): DiscountAbsolute::create()
 	 *               reads amount_*, multicurrency_amount_* and fk_soc only, from Dolibarr 18 to the
 	 *               development branch.
 	 */
-	protected function getOrCreateDepositDiscount(FactureFournisseur $linkedObject)
+	protected function getOrCreateDepositDiscount(FactureFournisseur $linkedObject, $expectedTvaTx = null, array $excludeDiscountIds = array())
 	{
 		global $db, $user;
 
-		// Check if deposit line is already converted to a reduction otherwise we convert it
-		$discountcheck = new DiscountAbsolute($db);
-		$result = $discountcheck->fetch(0, 0, $linkedObject->id);
-		if ($result > 0) {
-			// Deposit already converted so reuse existing discount
-			return ['res' => 1, 'fkRemise' => $discountcheck->id];
+		// Check if deposit invoice already has converted discounts: reuse only an unconsumed row matching VAT rate.
+		$sql = 'SELECT rowid, tva_tx, fk_invoice_supplier, fk_invoice_supplier_line';
+		$sql .= ' FROM ' . MAIN_DB_PREFIX . 'societe_remise_except';
+		$sql .= ' WHERE entity IN (' . getEntity('invoice') . ')';
+		$sql .= ' AND fk_invoice_supplier_source = ' . ((int) $linkedObject->id);
+		$sql .= ' ORDER BY rowid ASC';
+
+		$resql = $db->query($sql);
+		if (!$resql) {
+			return ['res' => -1, 'message' => 'Database error looking up deposit discount for supplier invoice ' . $linkedObject->ref . ': ' . $db->lasterror()];
+		}
+
+		$existingRows = array();
+		while ($obj = $db->fetch_object($resql)) {
+			$existingRows[] = $obj;
+		}
+
+		if (!empty($existingRows)) {
+			$availableRows = array();
+			foreach ($existingRows as $row) {
+				$rowId = (int) $row->rowid;
+				$isConsumed = ((int) ($row->fk_invoice_supplier_line ?? 0) > 0) || ((int) ($row->fk_invoice_supplier ?? 0) > 0);
+				if (!$isConsumed && !in_array($rowId, $excludeDiscountIds, true)) {
+					$availableRows[] = $row;
+				}
+			}
+
+			if ($expectedTvaTx !== null) {
+				foreach ($availableRows as $row) {
+					if (abs((float) $row->tva_tx - (float) $expectedTvaTx) < 0.001) {
+						return ['res' => 1, 'fkRemise' => (int) $row->rowid];
+					}
+				}
+			} elseif (!empty($availableRows)) {
+				return ['res' => 1, 'fkRemise' => (int) $availableRows[0]->rowid];
+			}
+
+			return ['res' => -1, 'message' => 'No available deposit discount for supplier invoice ' . $linkedObject->ref . ' (deposit already consumed or no matching VAT rate)'];
 		}
 
 		// Loop on each vat rate
@@ -5236,12 +5369,17 @@ class CIIProtocol extends AbstractProtocol
 		}
 
 		$fkRemise = 0;
+		$matchedFkRemise = 0;
 		$discount = new DiscountAbsolute($db);
 		$discount->description = '(DEPOSIT)';
 		$discount->discount_type = 1; // Supplier discount
 		$discount->fk_soc = $linkedObject->socid;
 		$discount->socid = $linkedObject->socid;
 		$discount->fk_invoice_supplier_source = $linkedObject->id;
+		if (!empty($linkedObject->multicurrency_code)) {
+			$discount->multicurrency_code = $linkedObject->multicurrency_code;
+			$discount->multicurrency_tx = $linkedObject->multicurrency_tx;
+		}
 		foreach ($amount_ht as $tva_tx => $xxx) {  // @phan-suppress-current-line PhanEmptyForeach
 			$discount->amount_ht = abs((float) $amount_ht[$tva_tx]);  // @phan-suppress-current-line PhanTypeInvalidDimOffset
 			$discount->amount_tva = abs((float) $amount_tva[$tva_tx]);  // @phan-suppress-current-line PhanTypeInvalidDimOffset
@@ -5266,6 +5404,16 @@ class CIIProtocol extends AbstractProtocol
 				return ['res' => -1, 'message' => 'Failed to create discount for deposit line: ' . $discount->error];
 			}
 			$fkRemise = $result;
+			if ($expectedTvaTx !== null && abs((float) $discount->tva_tx - (float) $expectedTvaTx) < 0.001) {
+				$matchedFkRemise = $result;
+			}
+		}
+
+		if ($expectedTvaTx !== null) {
+			if ($matchedFkRemise <= 0) {
+				return ['res' => -1, 'message' => 'No deposit discount matching VAT rate ' . $expectedTvaTx . '% was found on supplier invoice ' . $linkedObject->ref];
+			}
+			return ['res' => 1, 'fkRemise' => $matchedFkRemise];
 		}
 
 		return ['res' => 1, 'fkRemise' => $fkRemise];
@@ -5557,8 +5705,8 @@ class CIIProtocol extends AbstractProtocol
 	public static function removeAttachmentFromXml(string $xmlData, string $note = self::ATTACHMENT_REMOVED_NOTE): string
 	{
 		$xmlData = self::stripStrayXmlDeclarations($xmlData);
-		$xmlDoc = new DOMDocument();
-		if (!$xmlDoc->loadXML($xmlData)) {
+		$xmlDoc = ReceivedXmlLoader::loadString($xmlData, __METHOD__);
+		if ($xmlDoc->documentElement === null) {
 			throw new Exception(__METHOD__ . " : failed to load XML data");
 		}
 
@@ -5600,9 +5748,8 @@ class CIIProtocol extends AbstractProtocol
 			return $attachments;
 		}
 
-		$xmlDoc = new DOMDocument();
-		$xmlData = self::stripStrayXmlDeclarations($xmlData);
-		if (!@$xmlDoc->loadXML($xmlData)) {
+		$xmlDoc = ReceivedXmlLoader::loadString(self::stripStrayXmlDeclarations($xmlData), __METHOD__);
+		if ($xmlDoc->documentElement === null) {
 			dol_syslog(__METHOD__ . " failed to load XML data, no attachment extracted", LOG_WARNING, 0, '_einvoicing');
 			return $attachments;
 		}

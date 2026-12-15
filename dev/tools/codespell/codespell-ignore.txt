@@ -108,3 +108,6 @@ ConfirmActionXxx
 # String in french text to keep
 signifiant
 Caf
+
+# EN 16931 / UBL term (BT-16 despatch advice), British spelling of dispatch
+despatch

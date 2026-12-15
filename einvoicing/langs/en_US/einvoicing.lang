@@ -524,6 +524,7 @@ EInvoiceImportLineTotalMismatch=The received document %s contradicts itself: its
 EInvoiceLineTotalMismatchBlocksValidation=The e-invoice this invoice was imported from contradicts itself: its lines add up to %s excluding VAT, while it announces %s as their sum (BR-CO-10) and computes its %s of VAT on that figure. No invoice built from those lines can total what the document announces. Refuse the document to the vendor who issued it, so that they send a corrected one.
 EInvoiceImportLineAmountsAligned=The lines of the received document add up to %s excluding VAT, while it announces %s and computes its VAT and its totals on that figure. Its EXTENDED profile accepts that gap (a cent per line, BR-FREXT-CO-10), and the invoice records the amounts of the document: %s was moved onto the unit price of line %s.
 EInvoiceImportRoundingLineAdded=The received document rounds the amount due by %s. It is carried as a line of the invoice, so that the invoice totals what has to be paid.
+EInvoiceImportGrandTotalGapCarried=The received document announces %s including VAT, %s away from its net total plus its VAT total, which its EXTENDED profile accepts. The gap is carried as a rounding line of the invoice, so that the invoice totals what has to be paid.
 EInvoiceLineFromVatBreakdown=Amount at the VAT rate of %s %% (the received document has no line)
 EInvoiceNoLineNeedsDefaultProduct=This document has no line: only a default product of the vendor lets it be imported.
 EInvoiceImportVatCarriedFromDocument=No VAT calculation mode rebuilds what the received document announces, so the invoice carries the amounts of the document itself: %s of VAT, %s including VAT. The difference was put on the last line of each rate, the taxable base of every rate being the announced one.
@@ -540,6 +541,14 @@ EinvoicingFailedToDetachTheFlowOfADeletedSupplierInvoice=Failed to detach the re
 EInvoiceReplacedSupplierInvoiceClosed=The supplier invoice replaced by %s has been closed as replaced, so it can no longer be paid.
 EinvoicingDuplicateDocumentForSupplierInvoice=Several e-invoicing documents were found for the supplier invoice %s. This should never happen and needs to be fixed in the database before this invoice can be validated or deleted.
 EinvoicingCantDeleteATransmittedInvoice=You are trying to delete an invoice that is locked because it has been transmitted to the Access Point
+EInvTestImportTitle=Test if a received e-invoice file can be read by the import
+EInvTestImportHelp=Upload a PDF (Factur-X) or XML file: the same checks as the import of a received flow are run on it (syntax of the container, then of the invoice it carries).
+EInvTestImportButton=Test
+EInvTestImportUploadFailed=The upload of the file failed (error code %s)
+EInvTestImportContainer=Container syntax
+EInvTestImportPayload=Invoice syntax
+EInvTestImportOK=The document can be read by the import
+EInvTestImportKO=The document would be rejected by the import: %s
 
 # Attachment of an imported supplier invoice to a recurring template (issue #997)
 EINVOICING_LINK_TO_RECURRING_TEMPLATE_IF_ONLY_ONE_FOUND=Attach an imported supplier invoice to the recurring template of its vendor, when the vendor has only one
@@ -719,6 +728,7 @@ EInvoiceDespatchAdviceReference=Despatch advice reference
 EInvoiceDespatchAdviceReferenceHelp=Reference of the delivery note this invoice bills, sent as BT-16. By default the reference of the first validated shipment linked to the invoice, directly or through its order. Fill it only to send another reference.
 # Lock of an already-transmitted invoice
 EInvoiceAlreadyTransmittedLocked=This invoice has already been transmitted to the Access Point (flow %s). A transmitted invoice is immutable: issue a credit note or a corrective invoice to amend it. You can enable re-sending in the module setup to test the platform retry behavior.
+EInvoiceNotGeneratedInvoiceIgnored=This invoice is excluded from e-invoicing: no e-invoice is generated for it. Change its e-invoicing status first if it has to be issued electronically.
 EINVOICING_ALLOW_RESEND_TRANSMITTED=Allow re-sending an already transmitted invoice
 EINVOICING_ALLOW_RESEND_TRANSMITTED_HELP=Off by default. A transmitted invoice is immutable; correct it with a credit note or a corrective invoice. Enable only to deliberately test the Access Point retry behavior (re-sending will be refused as a duplicate).
 EINVOICING_ALLOW_REGEN_TRANSMITTED=Allow regenerating the e-invoice of a transmitted invoice (dev)
@@ -727,7 +737,7 @@ EINVOICING_TRANSMITTED_NOT_FOR_PROD=Warning: must not be used in production, bre
 EInvoiceTransmittedModifyDisabled=This invoice has been transmitted to the Access Point and can no longer be modified. Issue a credit note or a corrective invoice to amend it.
 # Recipient directory pre-check (annuaire des Plateformes Agreees)
 EINVOICING_PRECHECK_DIRECTORY=Check the recipient reachability in the remote directory and show it on the invoice screen
-EINVOICING_PRECHECK_DIRECTORY_HELP=On by default. On the invoice card, checks that the recipient (its SIREN) has an active reception address in the Approved Platforms directory. A recipient absent from the directory, or present but without an active routing line, cannot receive electronic invoices (sending would be rejected with a routing error). This is a read-only lookup and never blocks. Note: the sandbox directory is incomplete, so results are only indicative in test mode.
+EINVOICING_PRECHECK_DIRECTORY_HELP=Off by default. When enabled, on the invoice card, checks that the recipient (its SIREN) has an active reception address in the Approved Platforms directory. A recipient absent from the directory, or present but without an active routing line, cannot receive electronic invoices (sending would be rejected with a routing error). This is a read-only lookup and never blocks. The check runs in live mode only (the sandbox directory is incomplete) and only on an invoice not yet transmitted.
 EInvoicingDirectoryCheck=Recipient reachability (directory)
 EInvoicingDirectoryCheckHelp=Whether the electronic address this invoice is sent to (BT-49) is an active reception address in the Approved Platforms directory (annuaire). That address is the routing identifier of the recipient, or its SIREN when none is recorded. A recipient that is absent, present with no active routing line, or that does not declare the address the invoice carries, cannot receive it and sending would be rejected with a routing error.
 EInvoicingDirectoryCheckButton=Check directory

@@ -30,6 +30,8 @@ require_once DOL_DOCUMENT_ROOT.'/core/class/commonobject.class.php';
 // getNomUrl() calls dolPrintHTMLForAttribute(), added to the core in Dolibarr 19: the backport is loaded here
 // because a caller outside this module has no reason to know this class needs it.
 require_once __DIR__ . '/../compat/functions.lib.php';
+// showOutputField() needs einvoicingSafeMessageHtml() for the stored fields that carry received values
+require_once __DIR__ . '/../lib/einvoicing.lib.php';
 //require_once DOL_DOCUMENT_ROOT . '/societe/class/societe.class.php';
 //require_once DOL_DOCUMENT_ROOT . '/product/class/product.class.php';
 
@@ -52,7 +54,7 @@ class Document extends CommonObject
 	 * @var string		Prefix to check for any trigger code of any business class to prevent bad value for trigger code.
 	 * @see CommonTrigger::call_trigger()
 	 */
-	public $TRIGGER_PREFIX = 'EINVOICING_MYOBJECT';	// Will be used to build trgiger keys 'EINVOICING_MYOBJECT_MODIFY', ...
+	public $TRIGGER_PREFIX = 'DOCUMENT';	// EINVOICING_DOCUMENT from core 25, see __construct()
 
 	/**
 	 * @var string 		Name of table without prefix where object is stored. This is also the key used for extrafields management (so extrafields know the link to the parent table).
@@ -252,6 +254,12 @@ class Document extends CommonObject
 		global $langs;
 
 		$this->db = $db;
+
+		// Core 18-24 build DOCUMENT_CREATE/MODIFY/DELETE from the class name, core 25 from this prefix
+		// (Dolibarr#40716): the Module_object_xxx prefix only from 25, so no core logs a prefix error.
+		if ((float) DOL_VERSION >= 25) {
+			$this->TRIGGER_PREFIX = 'EINVOICING_DOCUMENT';
+		}
 
 		if (!getDolGlobalInt('MAIN_SHOW_TECHNICAL_ID') && isset($this->fields['rowid']) && !empty($this->fields['ref'])) {
 			$this->fields['rowid']['visible'] = 0;
@@ -907,7 +915,7 @@ class Document extends CommonObject
 
 			if (!$error && !$notrigger) {
 				// Call trigger
-				$result = $this->call_trigger('MYOBJECT_VALIDATE', $user);
+				$result = $this->call_trigger($this->TRIGGER_PREFIX.'_VALIDATE', $user);
 				if ($result < 0) {
 					$error++;
 				}
@@ -990,7 +998,7 @@ class Document extends CommonObject
 			return 0;
 		}
 
-		return $this->setStatusCommon($user, self::STATUS_DRAFT, $notrigger, 'EINVOICING_MYOBJECT_UNVALIDATE');
+		return $this->setStatusCommon($user, self::STATUS_DRAFT, $notrigger, $this->TRIGGER_PREFIX.'_UNVALIDATE');
 	}
 
 	/**
@@ -1007,7 +1015,7 @@ class Document extends CommonObject
 			return 0;
 		}
 
-		return $this->setStatusCommon($user, self::STATUS_CANCELED, $notrigger, 'EINVOICING_MYOBJECT_CANCEL');
+		return $this->setStatusCommon($user, self::STATUS_CANCELED, $notrigger, $this->TRIGGER_PREFIX.'_CANCEL');
 	}
 
 	/**
@@ -1024,7 +1032,7 @@ class Document extends CommonObject
 			return 0;
 		}
 
-		return $this->setStatusCommon($user, self::STATUS_VALIDATED, $notrigger, 'EINVOICING_MYOBJECT_REOPEN');
+		return $this->setStatusCommon($user, self::STATUS_VALIDATED, $notrigger, $this->TRIGGER_PREFIX.'_REOPEN');
 	}
 
 	/**
@@ -1244,6 +1252,12 @@ class Document extends CommonObject
 	{
 		if ($key === 'tracking_idref') {
 			return $this->getElementNomUrl();
+		}
+		// These fields store text read from a received e-invoice (lifecycle and acknowledgement data, and
+		// the recap the list page builds from them): keep only the plain line and bold tags, escape the
+		// rest, so a row stored before the source escaping was added is rendered inert as well.
+		if (in_array($key, array('recap', 'cdar_lifecycle_label', 'cdar_reason_desc', 'cdar_reason_detail', 'ack_status', 'ack_reason_code', 'ack_info'))) {
+			$value = einvoicingSafeMessageHtml((string) $value);
 		}
 
 		return parent::showOutputField($val, $key, $value, $moreparam, $keysuffix, $keyprefix, $morecss);
@@ -1515,12 +1529,25 @@ class Document extends CommonObject
 	 */
 	public function cronSyncFlows()
 	{
-		global $langs;
+		global $conf, $langs;
 
 		$error = 0;
 		$this->output = '';
 
 		dol_syslog(__METHOD__." start", LOG_INFO);
+
+		// A slave entity using the master setup does not import: flows are retrieved by the master entity only,
+		// as document_list.php already enforces for the manual sync. The job exists in every entity where the
+		// module is enabled, so on a slave it ends as a success that did nothing instead of syncing with the
+		// master token into the slave entity.
+		$masterentity = getDolGlobalInt("EINVOICING_MULTICOMPANY_USE_MASTER_SETUP");
+		if ($masterentity && $conf->entity != $masterentity) {
+			$langs->load('einvoicing@einvoicing');
+			$this->output = $langs->trans("EInvoicingImportManagedByMasterSetup", $masterentity);
+
+			dol_syslog(__METHOD__." skipped, entity is a slave of entity ".$masterentity, LOG_INFO);
+			return 0;
+		}
 
 		// Run from the scheduler, nothing has loaded the provider classes yet: the cron runner only
 		// includes this class file. Without this the job dies on "Class PDPProviderManager not found",
