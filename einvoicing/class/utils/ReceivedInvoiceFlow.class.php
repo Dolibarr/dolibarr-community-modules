@@ -539,9 +539,11 @@ class ReceivedInvoiceFlow
 		$match = $this->lineMatch($key);
 		$out = '<div class="flowproduct">';
 		$how = '';
+		$productlabel = '';
 		if ($match['res'] > 0) {
 			$product = new Product($this->db);
 			$out .= '<span class="flowproductname">'.(($product->fetch((int) $match['res']) > 0) ? $product->getNomUrl(1) : $langs->trans("Product").' #'.((int) $match['res'])).'</span>';
+			$productlabel = (string) $product->label;
 			$matchtype = (string) ($match['matchtype'] ?? '');
 			if ($matchtype == 'chosen') {
 				$how = $langs->trans("EInvoiceProductChosenForThisInvoice");
@@ -593,6 +595,10 @@ class ReceivedInvoiceFlow
 					$out .= ' <button type="button" class="flowcellbtn flowproductremember" data-line="'.$key.'" title="'.dol_escape_htmltag($help).'" aria-label="'.dol_escape_htmltag($help).'"><span class="fa fa-thumbtack opacitymedium"></span> <span class="small">'.$langs->trans("EInvoiceRemember").'</span></button>';
 				}
 			}
+		}
+		// The reference alone does not tell which product it is
+		if ($productlabel !== '') {
+			$out .= '<div class="flowproductlabel small">'.dol_escape_htmltag($productlabel).'</div>';
 		}
 		if ($how !== '') {
 			$out .= '<div class="small opacitymedium">'.$how.'</div>';
