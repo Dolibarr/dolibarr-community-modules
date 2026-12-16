@@ -1326,21 +1326,7 @@ class CIIProtocol extends AbstractProtocol
 		// is left out: it is the invoice being imported, not one imported before.
 		$rebuildId = (int) AbstractProtocol::$rebuildSupplierInvoiceId;
 		$announcedTotalTtc = SupplierInvoiceHelper::announcedTotalTtc($parsedHeader) ?? 0.0;
-		// announcedTotalTtc() is the total of the document, signed. Match on what Dolibarr stores for it:
-		// a credit note (381/503) negative, unless signed like an invoice (issue #1077), any other type with
-		// the sign of its document. Otherwise a credit note looks like a "different amount" against its own
-		// already-imported avoir - a false SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT conflict.
-		$dolibarrType = (int) $this->getDolibarrInvoiceType($parsedHeader['documenttypecode'] ?? null);
-		$signedAnnouncedTtc = SupplierInvoiceHelper::documentSignOfType($dolibarrType, $announcedTotalTtc) * $announcedTotalTtc;
-		// The tolerance is BT-114: the same document imported before the rounding line existed totals a
-		// rounding amount more, and it is the invoice this is looking for (issue #994).
-		$supplierInvoiceId = SupplierInvoiceHelper::findIdByRef(
-			$parsedHeader['documentno'] ?? null,
-			(int) $socId,
-			$signedAnnouncedTtc,
-			abs(SupplierInvoiceHelper::documentRoundingAmount($parsedHeader)),
-			$rebuildId
-		);
+		$supplierInvoiceId = $this->findAlreadyImportedInvoice($parsedHeader, (int) $socId, $rebuildId);
 
 		if ($supplierInvoiceId == -3) {
 			$langs->load("bills");
@@ -4198,6 +4184,37 @@ class CIIProtocol extends AbstractProtocol
 		);
 
 		$headerSettlement->appendChild($node);
+	}
+
+	/**
+	 * Find the supplier invoice a received document was already imported as, or keyed in by hand.
+	 *
+	 * Shared by the import and by the screen that announces what the import will do, so that both agree.
+	 *
+	 * @param	array<string,mixed>	$parsedHeader	Header data of the received document
+	 * @param	int					$socId			Id of the vendor
+	 * @param	int					$excludeId		Invoice left out of the search: the draft an import is rebuilding
+	 * @return	int									Same as SupplierInvoiceHelper::findIdByRef(): invoice id (>0), 0 when not found, -1 on database error, -2 when several match, -3 when the amount differs
+	 */
+	public function findAlreadyImportedInvoice(array $parsedHeader, int $socId, int $excludeId = 0): int
+	{
+		$announcedTotalTtc = SupplierInvoiceHelper::announcedTotalTtc($parsedHeader) ?? 0.0;
+		// announcedTotalTtc() is the total of the document, signed. Match on what Dolibarr stores for it:
+		// a credit note (381/503) negative, unless signed like an invoice (issue #1077), any other type with
+		// the sign of its document. Otherwise a credit note looks like a "different amount" against its own
+		// already-imported avoir - a false SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT conflict.
+		$dolibarrType = (int) $this->getDolibarrInvoiceType($parsedHeader['documenttypecode'] ?? null);
+		$signedAnnouncedTtc = SupplierInvoiceHelper::documentSignOfType($dolibarrType, $announcedTotalTtc) * $announcedTotalTtc;
+
+		// The tolerance is BT-114: the same document imported before the rounding line existed totals a
+		// rounding amount more, and it is the invoice this is looking for (issue #994).
+		return SupplierInvoiceHelper::findIdByRef(
+			$parsedHeader['documentno'] ?? null,
+			$socId,
+			$signedAnnouncedTtc,
+			abs(SupplierInvoiceHelper::documentRoundingAmount($parsedHeader)),
+			$excludeId
+		);
 	}
 
 	/**
