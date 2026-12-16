@@ -215,8 +215,9 @@ class SuperPDPProvider extends AbstractPDPProvider
 				$urltoshow = $langs->trans("EINVOICING_LINK_CREATE_ACCOUNTVia", getDolGlobalString("EINVOICING_SUPERPDP_VIAPARTNER"));
 
 				if (empty($tokenData['token'])) {
+					// No account created yet: this is a legal requirement in France, so show it as a warning, not as a simple info
 					$this->helpToGetCredentials = str_replace('{s1}', '<br><br><center>' . img_picto('', 'url', 'class="pictofixedwidth"') . '<a href="' . $urltogeneratetoken . '" target="_new">' . $urltoshow . '</a></center>', $this->helpToGetCredentials);
-					$this->helpToGetCredentials = '<div class="formborderx info">' . $this->helpToGetCredentials . '</div>';
+					$this->helpToGetCredentials = '<div class="formborderx warning">' . $this->helpToGetCredentials . '</div>';
 				} else {
 					$this->helpToGetCredentials = '<div class="green greenborder">';
 					$this->helpToGetCredentials .= '<center>';

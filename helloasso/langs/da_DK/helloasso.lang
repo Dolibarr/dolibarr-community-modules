@@ -88,7 +88,7 @@ HelloAssoRecordNotFound=Optagelse ikke fundet
 
 HelloAssoMembersNothingDone=%s Medlemsgebyr(er) blev behandlet, men intet blev gjort (prøve). Der var en fejl i medlemsgebyr(erne) %s.
 HelloAssoMembersAddedSucessfully=Medlemsgebyr(er) for %s er blevet tilføjet
-HelloAssoMembersNoNewMembers=No new membership fee to synchronize
+HelloAssoMembersNoNewMembers=Intet nyt medlemsgebyr at synkronisere
 HelloAssoDolibarrCorrespondenceParameters=Korrespondanceparametre mellem HelloAsso og Dolibarr
 HelloAssoFormParameters=Indstillinger for HelloAsso-formular
 HelloAssoMemberTypeIdTitle=ID for den tilsvarende medlemstype i HelloAsso
@@ -103,12 +103,12 @@ ModuleHelloAssoMemberSyncDesc=Synkroniser HelloAsso medlemsgebyrer med Dolibarr-
 HelloAssoSyncButtonDesc=Test synkroniseringen af dine medlemsgebyrer uden at ændre dine data.<br>Når konfigurationen er OK, kan du automatisere synkroniseringen i modulet Planlagte job med jobbet HelloAssoGetNewMembers.
 HELLOASSO_SUBSCRIPTION_COMPLEMENTARYACTIONS=Yderligere handlinger ved synkronisering af medlemsgebyrer
 HELLOASSO_SUBSCRIPTION_COMPLEMENTARYACTIONS_HELP=Yderligere handlinger ved synkronisering af medlemsgebyrer.<br>Flere handlinger er tilgængelige, hvis oprettelse via tredjepart er aktiveret ved synkronisering.
-HelloassoMemberDonationProduct=Product for complementary donations in membership orders
-HelloassoMemberDonationProductHelp=Optional. HelloAsso lets members add a donation when paying their membership fee. When a product/service is selected here (typically a service linked to accounting account 754 - Donations), the donation is billed on the member's invoice as a second line using this product, and the payment recorded on the HelloAsso bank account is the full amount paid (membership fee + donation). Leave empty to ignore donations (previous behavior).
-HelloAssoMemberDonationLabel=HelloAsso donation with membership, payment no. %s
-HelloAssoMembersDonationsAdded=%s complementary donation(s) recorded
-ErrorHelloAssoDonationProductNotFound=Product for complementary donations (id %s) not found. Check the HelloAsso membership settings
-HelloAssoDonationProductSameAsSubscriptionProduct=The product for complementary donations is the same as the product used for membership fees (setup of module Members). Donations would be recorded on the membership fees accounting account. Select a dedicated product/service (for example linked to account 754 - Donations).
+HelloassoMemberDonationProduct=Produkt til supplerende donationer i medlemsordrer
+HelloassoMemberDonationProductHelp=Valgfrit. HelloAsso giver medlemmer mulighed for at tilføje en donation, når de betaler deres medlemskontingent. Når et produkt/en tjenesteydelse vælges her (typisk en tjenesteydelse knyttet til regnskabskonto 754 - Donationer), faktureres donationen på medlemmets faktura som en anden linje ved hjælp af dette produkt, og betalingen, der er registreret på HelloAssos bankkonto, er det fulde betalte beløb (medlemskontingent + donation). Lad feltet stå tomt for at ignorere donationer (tidligere adfærd).
+HelloAssoMemberDonationLabel=HelloAsso-donation med medlemskab, betalingsnr. %s
+HelloAssoMembersDonationsAdded=%s supplerende donation(er) registreret
+ErrorHelloAssoDonationProductNotFound=Produkt til supplerende donationer (id %s) blev ikke fundet. Tjek HelloAsso-medlemskabsindstillingerne.
+HelloAssoDonationProductSameAsSubscriptionProduct=Produktet til supplerende donationer er det samme som det produkt, der bruges til medlemsgebyrer (opsætning af modulmedlemmer). Donationer registreres på medlemsgebyrkontoen. Vælg et dedikeret produkt/en dedikeret tjeneste (f.eks. knyttet til konto 754 - Donationer).
 
 # About page
 #
