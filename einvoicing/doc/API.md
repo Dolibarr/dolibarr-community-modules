@@ -28,6 +28,7 @@ of the instance. Status codes are those of [`LIFECYCLE-STATUSES.md`](LIFECYCLE-S
 | every route | *E-invoicing: Read synchronized documents and logs* |
 | `status?checkremote=1` | also *E-invoicing: Create/Run/Update*, because it calls the Access Point, may refresh the token and writes the call log |
 | `invoices/{id}` | also *Customer invoices: Read*, and access to the invoice's third party, as for the core route `/invoices/{id}` |
+| `supplierinvoices/{id}` | also *Supplier invoices: Read*, and access to the invoice's third party, as for the core route `/supplierinvoices/{id}` |
 
 A user without the permission gets a 403, also for an invoice they may not read, whatever their
 e-invoicing permission. An unknown invoice id gets a 404.
@@ -39,6 +40,7 @@ e-invoicing permission. An unknown invoice id gets a 404.
 | `GET status` | Status of the e-invoicing system |
 | `GET status?checkremote=1` | The same, plus a live health check of the Access Point |
 | `GET invoices/{id}` | E-invoice status of a customer invoice |
+| `GET supplierinvoices/{id}` | E-invoice status of a supplier invoice |
 
 ### `GET status`
 
@@ -125,3 +127,41 @@ that rejected the invoice when the lifecycle message tells it. The Access Point 
   `null` when there is none. `direction` is `IN` for a status the Access Point sent us and `OUT` for
   one we sent; `validation_status` and `validation_message` describe how the Access Point took a
   status we sent.
+
+### `GET supplierinvoices/{id}`
+
+The status the supplier invoice card shows, with the same rules. The Access Point is not called.
+
+```json
+{
+    "id": 16, "ref": "SI2606-0001", "ref_supplier": "FR70813", "element": "invoice_supplier",
+    "received": true,
+    "provider": "SUPERPDP",
+    "flow_id": "…",
+    "status": { "code": 207, "label": "Disputed" },
+    "reason": { "code": "QTE_ERR", "label": "Incorrect billed quantity" },
+    "status_message": "Wrong quantity",
+    "last_sent_status": {
+        "id": 3, "date": 1796369534, "direction": "OUT", "provider": "SUPERPDP", "flow_id": "…",
+        "status_code": 205, "status_label": "Approved by customer",
+        "status_message": "",
+        "reason_code": "", "reason_label": "",
+        "recipient_roles": "",
+        "validation_status": "Pending", "validation_message": "Waiting for the AP"
+    },
+    "processing_rule": "B2B"
+}
+```
+
+- `received`: the invoice came in through the Access Point. A supplier invoice keyed in by hand
+  has `received` false, `provider` and `flow_id` empty, status code `0` (unknown) and no
+  `last_sent_status`, as its card shows no e-invoice status.
+- `status`, `reason` and `status_message`: the current status, which is the last lifecycle status
+  the Access Point accepted, whether it sent it to us or accepted one we sent (approval, dispute,
+  refusal, payment…).
+- `last_sent_status`: the last status we sent, only while the Access Point has not accepted it yet
+  (`validation_status` `Pending`) or refused it (`Error`, with the reason in `validation_message`),
+  `null` otherwise. Once accepted, it becomes the current status.
+- `processing_rule`: the rule the platform computed for the flow that brought the invoice in
+  (`B2B`, `B2BInt`, `NotApplicable`…), empty when unknown. Under `B2BInt` the platform accepts no
+  lifecycle status on the invoice.
