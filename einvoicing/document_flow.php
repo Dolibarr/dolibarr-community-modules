@@ -229,19 +229,26 @@ if (!empty($parsedHeader) && is_object($protocol) && method_exists($protocol, 'f
 }
 $socid = is_object($vendor) ? (int) $vendor->id : 0;
 
-// An invoice of that vendor already holding that number: the import would stop on it
+// An invoice of that vendor already holding that number: the import links it to the document received,
+// or stops when its amount is another one. Asked to the protocol, the way the import does.
 $existinginvoice = null;
-$documentno = trim((string) ($parsedHeader['documentno'] ?? ''));
-if ($socid > 0 && $documentno !== '') {
-	$sql = "SELECT rowid FROM ".MAIN_DB_PREFIX."facture_fourn";
-	$sql .= " WHERE fk_soc = ".((int) $socid);
-	$sql .= " AND ref_supplier = '".$db->escape($documentno)."'";
-	$sql .= " AND entity IN (".getEntity('supplier_invoice').")";
-	$resql = $db->query($sql);
-	if ($resql && ($obj = $db->fetch_object($resql))) {
+$importblocker = '';
+if ($socid > 0 && is_object($protocol) && method_exists($protocol, 'findAlreadyImportedInvoice')) {
+	$existingid = $protocol->findAlreadyImportedInvoice($parsedHeader, $socid);
+	if ($existingid > 0) {
 		$existinginvoice = new FactureFournisseur($db);
-		if ($existinginvoice->fetch((int) $obj->rowid) <= 0) {
+		if ($existinginvoice->fetch($existingid) <= 0) {
 			$existinginvoice = null;
+		}
+	} elseif ($existingid < 0) {
+		$documentno = (string) ($parsedHeader['documentno'] ?? '');
+		$conflicting = ($existingid == -3) ? SupplierInvoiceHelper::conflictingInvoiceByRef($documentno, $socid) : null;
+		$conflictinginvoice = new FactureFournisseur($db);
+		if ($conflicting && $conflictinginvoice->fetch((int) $conflicting['id']) > 0) {
+			$announcedttc = SupplierInvoiceHelper::announcedTotalTtc($parsedHeader) ?? 0.0;
+			$importblocker = $langs->transnoentitiesnoconv("EInvoiceFlowSameNumberOtherAmount", $conflictinginvoice->getNomUrl(1), price($conflicting['total_ttc']), price($announcedttc));
+		} else {
+			$importblocker = dol_escape_htmltag(SupplierInvoiceHelper::refLookupErrorMessage($existingid, $documentno, 'while checking whether it was already imported'));
 		}
 	}
 }
@@ -380,18 +387,21 @@ print dol_get_fiche_end();
 
 // Buttons
 print '<div class="tabsAction">';
-if ($socid > 0 && $nblinesnotfound > 0) {
+if ($socid > 0 && $nblinesnotfound > 0 && !$existinginvoice) {	// Linking to an invoice leaves its lines alone
 	print dolGetButtonAction('', $langs->trans("MapEInvoiceProducts"), 'default', dol_buildpath('/einvoicing/product_mapping.php', 1).'?flowid='.urlencode((string) $object->flow_id).'&socid='.((int) $socid), '', $user->hasRight('einvoicing', 'write'));
 }
 if (in_array((string) $object->processing_status, array(Document::PROCESSING_RECEIVED, Document::PROCESSING_TO_VALIDATE, Document::PROCESSING_ERROR), true)) {
-	if ($canimport) {
+	$importlabel = $langs->trans($existinginvoice ? "EInvoiceLinkFlow" : "EInvoiceImportFlow");
+	if ($canimport && $importblocker !== '') {
+		print dolGetButtonAction(dol_string_nohtmltag($importblocker), $importlabel, 'default', '#', '', false);
+	} elseif ($canimport) {
 		print '<form method="POST" action="'.$_SERVER["PHP_SELF"].'?id='.((int) $object->id).'" class="inline-block">';
 		print '<input type="hidden" name="token" value="'.newToken().'">';
 		print '<input type="hidden" name="action" value="import">';
-		print '<input type="submit" class="butAction" value="'.dol_escape_htmltag($langs->trans("EInvoiceImportFlow")).'">';
+		print '<input type="submit" class="butAction" value="'.dol_escape_htmltag($importlabel).'">';
 		print '</form>';
 	} else {
-		print dolGetButtonAction($langs->trans("NotEnoughPermissions"), $langs->trans("EInvoiceImportFlow"), 'default', '#', '', false);
+		print dolGetButtonAction($langs->trans("NotEnoughPermissions"), $importlabel, 'default', '#', '', false);
 	}
 }
 print '</div>';
@@ -415,7 +425,9 @@ if (is_array($importresult) && $importresult['res'] < 0) {
 }
 
 if ($existinginvoice) {
-	print '<div class="warning">'.$langs->trans("EInvoiceFlowAlreadyImportedAs", $existinginvoice->getNomUrl(1)).'</div>';
+	print '<div class="info">'.$langs->transnoentitiesnoconv("EInvoiceFlowLinksExistingInvoice", $existinginvoice->getNomUrl(1)).'</div>';
+} elseif ($importblocker !== '') {
+	print '<div class="warning">'.$importblocker.'</div>';
 }
 
 // Lines
