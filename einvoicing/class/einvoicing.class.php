@@ -607,6 +607,13 @@ class EInvoicing
 	];
 
 	/**
+	 * SQL order giving the current lifecycle status of an invoice first, among its rows of
+	 * llx_einvoicing_lifecycle_msg. By date, not by rowid: a status received may be recorded after a
+	 * newer one (a flow read late or imported again), and it then only belongs to the history.
+	 */
+	const LIFECYCLE_LATEST_FIRST = 'date_creation DESC, rowid DESC';
+
+	/**
 	 * Name, into llx_einvoicing_extrafields, of the mark left on a supplier invoice the import could
 	 * not make total what the received document announces. Holds the announced BT-110 and BT-112, so
 	 * the block it carries can be lifted the moment the invoice totals them (issue #861).
@@ -2550,7 +2557,7 @@ class EInvoicing
 			$sql .= " WHERE element_type = '" . $this->db->escape($object->element) . "'";
 			$sql .= " AND element_id = " . (int) $object->id;
 			$sql .= " AND lc_validation_status = 'Ok'";
-			$sql .= " ORDER BY rowid DESC LIMIT 1";
+			$sql .= " ORDER BY " . self::LIFECYCLE_LATEST_FIRST . " LIMIT 1";
 			$resql = $this->db->query($sql);
 			$obj = null;
 			if ($resql && $this->db->num_rows($resql) > 0) {
@@ -2595,7 +2602,7 @@ class EInvoicing
 			$sql .= " FROM " . $this->db->prefix() . "einvoicing_lifecycle_msg";
 			$sql .= " WHERE element_type = '" . $this->db->escape($object->element) . "'";
 			$sql .= " AND element_id = " . (int) $object->id;
-			$sql .= " ORDER BY rowid DESC LIMIT 1";
+			$sql .= " ORDER BY " . self::LIFECYCLE_LATEST_FIRST . " LIMIT 1";
 			$resql = $this->db->query($sql);
 			if ($resql && $this->db->num_rows($resql) > 0) {
 				$obj = $this->db->fetch_object($resql);
