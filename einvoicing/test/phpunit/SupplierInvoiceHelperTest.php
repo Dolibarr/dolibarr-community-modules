@@ -844,7 +844,7 @@ class SupplierInvoiceHelperTest extends CommonClassTest
 
 	/**
 	 * The two switches that turn it off: the dedicated one, for an instance where validating an invoice
-	 * does not mean approving it, and the general "do not send anything to the platform".
+	 * does not mean approving it, and the one of the reception. The switch of the customer invoices does not.
 	 *
 	 * @return void
 	 */
@@ -860,13 +860,66 @@ class SupplierInvoiceHelperTest extends CommonClassTest
 		$this->assertFalse(SupplierInvoiceHelper::shouldSendApprovedOnValidation($einvoicing, (int) $invoice->id, 'invoice_supplier'));
 		$conf->global->EINVOICING_SEND_APPROVED_ON_VALIDATION = '1';
 
-		$conf->global->EINVOICING_DISABLE_SYNC_DOLI_TO_AP = '1';
+		unset($conf->global->EINVOICING_ONLY_GENERATE, $conf->global->EINVOICING_DISABLE_SYNC_DOLI_TO_AP);
+		$conf->global->EINVOICING_DISABLE_SYNC_AP_TO_DOLI = '1';
 		$this->assertFalse(SupplierInvoiceHelper::shouldSendApprovedOnValidation($einvoicing, (int) $invoice->id, 'invoice_supplier'));
+		unset($conf->global->EINVOICING_DISABLE_SYNC_AP_TO_DOLI);
+
+		// An instance that only receives its invoices through the platform still answers its vendors
+		$conf->global->EINVOICING_DISABLE_SYNC_DOLI_TO_AP = '1';
+		$this->assertTrue(SupplierInvoiceHelper::shouldSendApprovedOnValidation($einvoicing, (int) $invoice->id, 'invoice_supplier'));
 		unset($conf->global->EINVOICING_DISABLE_SYNC_DOLI_TO_AP);
 
 		// And back to the default, to be sure the two lines above are what changed the answer.
 		$this->assertTrue(SupplierInvoiceHelper::shouldSendApprovedOnValidation($einvoicing, (int) $invoice->id, 'invoice_supplier'));
 	}
+	/**
+	 * "Payment transmitted" (211) follows the same switches: sent when only the customer invoices are disabled,
+	 * not sent when the reception is. The test provider sends nothing and answers with its own name.
+	 *
+	 * @return void
+	 */
+	public function testPaymentTransmittedFollowsTheReceptionSwitch()
+	{
+		global $conf, $db, $langs, $user;
+
+		dol_include_once('einvoicing/core/triggers/interface_98_modEInvoicing_EInvoicingTriggers.class.php');
+
+		$invoice = $this->createSpecimenSupplierInvoice();
+		$this->addEInvoicingDocument($invoice->id);
+		$paidinvoice = new class ($db) extends FactureFournisseur {
+			/**
+			 * @param	int			$multicurrency	Unused
+			 * @return	float						Amount paid
+			 */
+			public function getSommePaiement($multicurrency = 0)
+			{
+				return 120.0;
+			}
+		};
+		$paidinvoice->fetch($invoice->id);
+
+		$conf->modules['einvoicing'] = 'einvoicing';
+		$conf->global->EINVOICING_PDP = 'TESTPDP';
+		$conf->global->EINVOICING_SEND_PAYMENT_SENT_STATUS = '1';
+		unset($conf->global->EINVOICING_ONLY_GENERATE);
+
+		$attempts = array();
+		foreach (array('EINVOICING_DISABLE_SYNC_DOLI_TO_AP', 'EINVOICING_DISABLE_SYNC_AP_TO_DOLI') as $switch) {
+			unset($conf->global->EINVOICING_DISABLE_SYNC_DOLI_TO_AP, $conf->global->EINVOICING_DISABLE_SYNC_AP_TO_DOLI);
+			$conf->global->$switch = '1';
+			$_SESSION['dol_events'] = array();
+			$trigger = new InterfaceEInvoicingTriggers($db);
+			$trigger->runTrigger('BILL_SUPPLIER_PAYED', $paidinvoice, $user, $langs, $conf);
+			$attempts[$switch] = (strpos((string) json_encode($_SESSION['dol_events']), 'sendStatusMessage') !== false);
+		}
+		unset($conf->global->EINVOICING_DISABLE_SYNC_AP_TO_DOLI, $conf->global->EINVOICING_SEND_PAYMENT_SENT_STATUS);
+		$_SESSION['dol_events'] = array();
+
+		$this->assertTrue($attempts['EINVOICING_DISABLE_SYNC_DOLI_TO_AP'], 'disabling the customer invoices must not silence the answer');
+		$this->assertFalse($attempts['EINVOICING_DISABLE_SYNC_AP_TO_DOLI'], 'nothing is answered when the reception is disabled');
+	}
+
 
 	/**
 	 * Create a received document correcting another one: a credit note, or a replacement invoice.

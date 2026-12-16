@@ -557,7 +557,8 @@ class InterfaceEInvoicingTriggers extends DolibarrTriggers
 			'@phan-var-force FactureFournisseur $object';
 			/** @var FactureFournisseur $object */
 
-			if (getDolGlobalInt('EINVOICING_SEND_PAYMENT_SENT_STATUS') && !einvoicingIsSendDisabled()) {
+			// An answer to a received invoice follows the switch of the reception, not the one of the customer invoices
+			if (getDolGlobalInt('EINVOICING_SEND_PAYMENT_SENT_STATUS') && !einvoicingReceptionDisabled()) {
 				$paidAmount = (float) $object->getSommePaiement();
 
 				// Nothing to tell on a write-off (nothing was paid), nor on an invoice that never came

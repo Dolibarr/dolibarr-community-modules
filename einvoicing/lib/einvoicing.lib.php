@@ -764,7 +764,8 @@ function einvoicingVatOnDebits()
 
 /**
  * Tell whether sending customer invoices is disabled by setup or generation-only mode.
- * This does not disable e-invoice generation.
+ * This does not disable e-invoice generation, nor the statuses answered on a received supplier invoice:
+ * those follow einvoicingReceptionDisabled().
  *
  * @return bool
  */
