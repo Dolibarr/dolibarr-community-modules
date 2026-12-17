@@ -35,6 +35,9 @@ if (!file_exists($dolibarrHtdocs . '/master.inc.php')) {
 }
 
 require_once $dolibarrHtdocs . '/master.inc.php';
+require_once DOL_DOCUMENT_ROOT . '/societe/class/societe.class.php';
+require_once DOL_DOCUMENT_ROOT . '/compta/facture/class/facture.class.php';
+dol_include_once('einvoicing/class/einvoicing.class.php');
 dol_include_once('einvoicing/class/protocols/AbstractProtocol.class.php');
 dol_include_once('einvoicing/class/providers/AbstractPDPProvider.class.php');
 dol_include_once('einvoicing/class/providers/EsalinkPDPProvider.class.php');
@@ -97,6 +100,28 @@ class EsalinkPDPProviderTestFake extends EsalinkPDPProvider
 		EsalinkPDPProviderTest::storeFlow($this->db, $flowId);
 
 		return array('res' => 1, 'message' => '');
+	}
+}
+
+/**
+ * Esalink provider answering the metadata of one flow from memory, so the real syncFlow() runs.
+ */
+class EsalinkPDPProviderTestMetadataFake extends EsalinkPDPProvider
+{
+	/** @var array<string,mixed> Metadata the platform returns for the flow */
+	public $fakeMetadata = array();
+
+	/**
+	 * @param	string		$resource		Resource
+	 * @param	'POST'|'GET'|'HEAD'|'PUT'|'PUTALREADYFORMATED'|'POSTALREADYFORMATED'|'DELETE'	$method	HTTP method
+	 * @param	string|false|array<string,mixed>	$params	Body of the request
+	 * @param	array<string,string>	$extraHeaders	Headers
+	 * @param	string|null	$callType		Call type
+	 * @return	array{status_code:int,response:null|string|array<string,mixed>|mixed,call_id?:?string}	Metadata of the flow
+	 */
+	public function callApi($resource, $method, $params = false, $extraHeaders = [], $callType = '')
+	{
+		return array('status_code' => 200, 'call_id' => null, 'response' => json_encode($this->fakeMetadata));
 	}
 }
 
@@ -197,5 +222,143 @@ class EsalinkPDPProviderTest extends CommonClassTest
 		$this->assertSame(1, $result['res'], implode(' / ', $result['details']));
 		$this->assertSame(5, $result['syncedFlows']);
 		$this->assertSame($prefix . '10', $provider->synced[0]);
+	}
+
+	/** @var Facture[] Invoices created by the current test */
+	private $createdInvoices = array();
+	/** @var string[] Flows synchronized by the current test */
+	private $createdFlowIds = array();
+
+	/**
+	 * Delete what the current test created.
+	 *
+	 * @return	void
+	 */
+	protected function tearDown(): void
+	{
+		global $db, $user;
+
+		foreach ($this->createdFlowIds as $flowId) {
+			$db->query("DELETE FROM " . MAIN_DB_PREFIX . "einvoicing_document WHERE flow_id = '" . $db->escape($flowId) . "'");
+		}
+		foreach ($this->createdInvoices as $invoice) {
+			$db->query("DELETE FROM " . MAIN_DB_PREFIX . "einvoicing_extlinks WHERE element_id = " . ((int) $invoice->id) . " AND element_type = 'facture'");
+			$socid = $invoice->socid;
+			$invoice->delete($user);
+			$thirdparty = new Societe($db);
+			$thirdparty->delete($socid, $user);
+		}
+		$this->createdInvoices = array();
+		$this->createdFlowIds = array();
+
+		parent::tearDown();
+	}
+
+	/**
+	 * Create a draft customer invoice.
+	 *
+	 * @return	Facture		The invoice
+	 */
+	private function createCustomerInvoice()
+	{
+		global $db, $user;
+
+		$thirdparty = new Societe($db);
+		$thirdparty->name = 'EINV untyped flow ' . uniqid();
+		$thirdparty->client = 1;
+		$thirdparty->code_client = 'EINVUF' . strtoupper(substr(md5(uniqid('', true)), 0, 6));
+		$thirdparty->country_id = 1;
+		$thirdparty->country_code = 'FR';
+		$this->assertGreaterThan(0, $thirdparty->create($user), 'the customer is created: ' . $thirdparty->error);
+
+		$invoice = new Facture($db);
+		$invoice->socid = $thirdparty->id;
+		$invoice->type = Facture::TYPE_STANDARD;
+		$invoice->date = dol_now();
+		$this->assertGreaterThan(0, $invoice->create($user), 'the invoice is created: ' . $invoice->error);
+		$invoice->fetch($invoice->id);
+		$this->createdInvoices[] = $invoice;
+
+		return $invoice;
+	}
+
+	/**
+	 * Run the real syncFlow() on a flow without flowType and return the stored flow row.
+	 *
+	 * @param	array<string,mixed>		$metadata	Metadata the platform returns
+	 * @return	object						Row of einvoicing_document
+	 */
+	private function syncUntypedFlow($metadata)
+	{
+		global $db, $conf;
+
+		$provider = new EsalinkPDPProviderTestMetadataFake($db);
+		$provider->providerName = 'ESALINK';
+		$provider->fakeMetadata = $metadata;
+		$this->createdFlowIds[] = $metadata['flowId'];
+
+		$savedProvider = getDolGlobalString('EINVOICING_PDP');
+		$conf->global->EINVOICING_PDP = 'ESALINK';
+		try {
+			$result = $provider->syncFlow($metadata['flowId']);
+		} finally {
+			$conf->global->EINVOICING_PDP = $savedProvider;
+		}
+		$this->assertSame(1, $result['res'], $result['message']);
+
+		$resql = $db->query("SELECT fk_element_id, fk_element_type, tracking_idref FROM " . MAIN_DB_PREFIX . "einvoicing_document WHERE flow_id = '" . $db->escape($metadata['flowId']) . "'");
+		$row = $db->fetch_object($resql);
+		$this->assertNotEmpty($row, 'the flow is stored');
+
+		return $row;
+	}
+
+	/**
+	 * An outgoing flow still pending, without flowType, carries in its trackingId the ref the module
+	 * gave it at sending: it is linked to that invoice.
+	 *
+	 * @return	void
+	 */
+	public function testAnUntypedFlowWithTrackingIdIsLinkedToItsInvoice()
+	{
+		$invoice = $this->createCustomerInvoice();
+
+		$row = $this->syncUntypedFlow(array(
+			'flowId' => 'untyped-' . uniqid(),
+			'trackingId' => $invoice->ref,
+			'flowDirection' => 'Out',
+			'acknowledgement' => array('status' => 'Pending'),
+		));
+
+		$this->assertSame('facture', $row->fk_element_type);
+		$this->assertEquals($invoice->id, $row->fk_element_id, 'the flow is linked to its invoice');
+		$this->assertSame($invoice->ref, $row->tracking_idref);
+	}
+
+	/**
+	 * The Error acknowledgement of such a flow is reported on the invoice it carries the ref of.
+	 *
+	 * @return	void
+	 */
+	public function testAnUntypedErrorFlowWithTrackingIdIsReportedOnItsInvoice()
+	{
+		global $db;
+
+		$invoice = $this->createCustomerInvoice();
+		$flowId = 'untyped-err-' . uniqid();
+
+		$row = $this->syncUntypedFlow(array(
+			'flowId' => $flowId,
+			'trackingId' => $invoice->ref,
+			'flowDirection' => 'Out',
+			'acknowledgement' => array('status' => 'Error', 'details' => array(array('reasonCode' => 'X', 'reasonMessage' => 'Rejected for test'))),
+		));
+		$this->assertEquals($invoice->id, $row->fk_element_id);
+
+		$resql = $db->query("SELECT syncstatus, flow_id FROM " . MAIN_DB_PREFIX . "einvoicing_extlinks WHERE element_id = " . ((int) $invoice->id) . " AND element_type = 'facture'");
+		$link = $db->fetch_object($resql);
+		$this->assertNotEmpty($link, 'the error is recorded on the invoice');
+		$this->assertEquals(EInvoicing::STATUS_ERROR, $link->syncstatus);
+		$this->assertSame($flowId, $link->flow_id);
 	}
 }
