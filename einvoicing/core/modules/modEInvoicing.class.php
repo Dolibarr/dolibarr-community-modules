@@ -299,6 +299,11 @@ class modEInvoicing extends DolibarrModules
 				'note' => 'Widget provided by EInvoicing',
 				'enabledbydefaulton' => 'Home',
 			),
+			1 => array(
+				'file' => 'box_einvoicing_permonth.php@einvoicing',
+				'note' => 'Widget provided by EInvoicing',
+				'enabledbydefaulton' => 'Home',
+			),
 		);
 		/* END MODULEBUILDER WIDGETS */
 
