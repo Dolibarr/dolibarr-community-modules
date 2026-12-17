@@ -2029,6 +2029,12 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			return false;
 		}
 
+		// The buyer's order line number (BT-132) is shown on the lines only when the option is on: off
+		// by default, a constant that does not exist keeps the field hidden.
+		if (!getDolGlobalString('EINVOICING_BUYER_ORDER_LINE_ID')) {
+			return false;
+		}
+
 		return !getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP') || getDolGlobalString('EINVOICING_ONLY_GENERATE');
 	}
 
