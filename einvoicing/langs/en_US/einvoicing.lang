@@ -633,6 +633,8 @@ EINVOICING_SUPERPDP_ONLY_DOMAIN=Only from URLs in this domain
 EINVOICING_SUPERPDP_ONLY_DOMAIN_HELP=Only an application with a domain name ending with this domain can use the proxy to register to SuperPDP.
 EINVOICING_SUPERPDP_DIRECTORY_ENTRY_IDENTIFIER=E-invoicing address (directory_entry_identifier)
 EINVOICING_SUPERPDP_DIRECTORY_ENTRY_IDENTIFIER_HELP=Optional (fr_siren): e-invoicing routing identifier created if the user enables invoice reception. Example: domainofcustomers.com
+EINVOICING_SUPERPDP_EUPROXY=Use the SuperPDP EU PROXY
+EINVOICING_SUPERPDP_EUPROXY_HELP=Set to Yes only if this Dolibarr server is hosted outside the European Union. The SuperPDP servers refuse IP addresses outside the EU (geographic IP filtering required of a Plateforme Agréée). With Yes, every call to <b>%s</b> goes to <b>%s</b> instead, a reverse proxy run by SuperPDP that accepts any IP address. Credentials and tokens stay the same.
 EINVOICING_SUPERPDP_OAUTH_STATE_MISMATCH=Connection failed: the "state" security parameter does not match (expired session or invalid attempt). Please restart the connection.
 EINVOICING_API_KEY=API key
 
