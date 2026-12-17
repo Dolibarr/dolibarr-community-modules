@@ -606,7 +606,7 @@
 			"symbol": "SupplierInvoiceHelper::shouldSendApprovedOnValidation",
 			"label": "shouldSendApprovedOnValidation()",
 			"chain": "out-status",
-			"role": "Whether the validation of a received invoice must answer 205: the option, sending not disabled, the invoice really coming from the platform, no 205 nor 210 already sent, not a credit note of a refused invoice, and not a B2B-international flow.",
+			"role": "Whether the validation of a received invoice must answer 205: the option, reception not disabled, the invoice really coming from the platform, no 205 nor 210 already sent, not a credit note of a refused invoice, and not a B2B-international flow.",
 			"reads": "EINVOICING_SEND_APPROVED_ON_VALIDATION, isEInvoice(), hasSentStatusMessage()",
 			"writes": "—"
 		},
@@ -1944,7 +1944,7 @@
 						[
 							"`EINVOICING_DISABLE_SYNC_DOLI_TO_AP`",
 							"OUT",
-							"switches the whole outbound side off"
+							"switches the customer invoices off (generation, sending, 212)"
 						],
 						[
 							"`EINVOICING_EINVOICE_IN_REAL_TIME`",

@@ -152,8 +152,8 @@ the provider call, not the data model.
   validating a supplier invoice in Dolibarr *is* the act of accepting it.
 - Guards (`SupplierInvoiceHelper::shouldSendApprovedOnValidation()`): once per invoice, never on an
   invoice that already got a 205 or a 210, never on the credit note of a refused invoice, nor on an
-  invoice that did not come from the platform, a flow filed as B2B international, or when sending is
-  disabled (generation-only mode included).
+  invoice that did not come from the platform, a flow filed as B2B international, or when reception
+  is disabled (generation-only mode included). Disabling the customer invoices does not stop it.
 - A send failure never rolls back the validation; it is logged and shown, and the button remains.
 
 ⚠ Automating 205 **closes the lifecycle for a refusal**: once approved, 210 is no longer offered.
@@ -198,9 +198,9 @@ the same gates.
 
 ## 4. Cross-cutting rules
 
-- **Kill switches**: `EINVOICING_DISABLE_SYNC_DOLI_TO_AP` suppresses the automatic statuses (205,
-  211, 212) and the manual 212 report; `EINVOICING_DISABLE_SYNC_AP_TO_DOLI` suppresses the inbound side and the supplier card
-  buttons with it; generation-only mode (`EINVOICING_ONLY_GENERATE`) suppresses both.
+- **Kill switches**: `EINVOICING_DISABLE_SYNC_DOLI_TO_AP` suppresses the automatic 212
+  and its manual report; `EINVOICING_DISABLE_SYNC_AP_TO_DOLI` suppresses the inbound side, the supplier
+  card buttons and the automatic 205 and 211 with it; generation-only mode (`EINVOICING_ONLY_GENERATE`) suppresses both.
 - **Never undo a business act**: a failed status send is logged (`dol_syslog`) and shown, but never
   escalated to a trigger error — it must not roll back a validation or a recorded payment. Except an
   approval given by hand on a draft, which validates and sends in one transaction: a failed send
