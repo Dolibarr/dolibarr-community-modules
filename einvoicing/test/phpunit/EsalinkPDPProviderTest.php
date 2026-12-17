@@ -294,7 +294,8 @@ class EsalinkPDPProviderTest extends CommonClassTest
 
 		$provider = new EsalinkPDPProviderTestMetadataFake($db);
 		$provider->providerName = 'ESALINK';
-		$provider->fakeMetadata = $metadata;
+		// submittedAt is required to store the flow, as on the platform
+		$provider->fakeMetadata = $metadata + array('submittedAt' => '2026-12-01T10:00:00.000000Z', 'updatedAt' => '2026-12-01T10:00:00.000000Z');
 		$this->createdFlowIds[] = $metadata['flowId'];
 
 		$savedProvider = getDolGlobalString('EINVOICING_PDP');
