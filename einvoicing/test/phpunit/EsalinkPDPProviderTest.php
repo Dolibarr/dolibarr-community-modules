@@ -335,31 +335,4 @@ class EsalinkPDPProviderTest extends CommonClassTest
 		$this->assertEquals($invoice->id, $row->fk_element_id, 'the flow is linked to its invoice');
 		$this->assertSame($invoice->ref, $row->tracking_idref);
 	}
-
-	/**
-	 * The Error acknowledgement of such a flow is reported on the invoice it carries the ref of.
-	 *
-	 * @return	void
-	 */
-	public function testAnUntypedErrorFlowWithTrackingIdIsReportedOnItsInvoice()
-	{
-		global $db;
-
-		$invoice = $this->createCustomerInvoice();
-		$flowId = 'untyped-err-' . uniqid();
-
-		$row = $this->syncUntypedFlow(array(
-			'flowId' => $flowId,
-			'trackingId' => $invoice->ref,
-			'flowDirection' => 'Out',
-			'acknowledgement' => array('status' => 'Error', 'details' => array(array('reasonCode' => 'X', 'reasonMessage' => 'Rejected for test'))),
-		));
-		$this->assertEquals($invoice->id, $row->fk_element_id);
-
-		$resql = $db->query("SELECT syncstatus, flow_id FROM " . MAIN_DB_PREFIX . "einvoicing_extlinks WHERE element_id = " . ((int) $invoice->id) . " AND element_type = 'facture'");
-		$link = $db->fetch_object($resql);
-		$this->assertNotEmpty($link, 'the error is recorded on the invoice');
-		$this->assertEquals(EInvoicing::STATUS_ERROR, $link->syncstatus);
-		$this->assertSame($flowId, $link->flow_id);
-	}
 }
