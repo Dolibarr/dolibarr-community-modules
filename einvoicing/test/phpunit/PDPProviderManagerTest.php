@@ -218,4 +218,74 @@ class PDPProviderManagerTest extends CommonClassTest
 		$this->assertNull($manager->getProvider('DISABLEDPDP'));
 		$this->assertNull($manager->getProvider('THISPDPDOESNOTEXIST'));
 	}
+
+	/**
+	 * The limit of a platform on an attached file (BG-24) declared in the provider entry, as the hook
+	 * of an external module does, reaches the provider; without the key the provider publishes none.
+	 *
+	 * @return void
+	 */
+	public function testMaxAttachmentSizeComesFromTheProviderEntry()
+	{
+		global $db;
+
+		$manager = new PDPProviderManager($db);
+		$this->declareProvider($manager, 'LIMITEDPDP', array(
+			'class' => 'ExternalDirPDPProvider',
+			'classpath' => '/einvoicing/test/phpunit/fixtures/',
+			'is_enabled' => 1,
+			'max_attachment_size' => 1048576,
+		));
+		$this->declareProvider($manager, 'UNLIMITEDPDP', array(
+			'class' => 'ExternalDirPDPProvider',
+			'classpath' => '/einvoicing/test/phpunit/fixtures/',
+			'is_enabled' => 1,
+		));
+		$this->declareProvider($manager, 'BADLIMITPDP', array(
+			'class' => 'ExternalDirPDPProvider',
+			'classpath' => '/einvoicing/test/phpunit/fixtures/',
+			'is_enabled' => 1,
+			'max_attachment_size' => -5,
+		));
+
+		$this->assertSame(1048576, $manager->getProvider('LIMITEDPDP')->getMaxAttachmentSize());
+		$this->assertSame(0, $manager->getProvider('UNLIMITEDPDP')->getMaxAttachmentSize());
+		$this->assertSame(0, $manager->getProvider('BADLIMITPDP')->getMaxAttachmentSize());
+	}
+
+	/**
+	 * The size the attachments tab warns against: the constant set by the user wins, then the limit
+	 * the provider publishes, then the 100 MB of the DGFiP external specifications.
+	 *
+	 * @return void
+	 */
+	public function testAttachmentMaxSizeResolutionOrder()
+	{
+		global $db, $conf;
+
+		dol_include_once('/einvoicing/lib/einvoicing_attachments.lib.php');
+		$savedpdp = $conf->global->EINVOICING_PDP ?? null;
+		$savedmax = $conf->global->EINVOICING_ATTACHMENT_MAX_SIZE ?? null;
+
+		try {
+			// TESTPDP publishes no limit: the specifications give the figure
+			$conf->global->EINVOICING_PDP = 'TESTPDP';
+			unset($conf->global->EINVOICING_ATTACHMENT_MAX_SIZE);
+			$this->assertSame(array('size' => EINVOICING_ATTACHMENT_SPEC_MAX_SIZE, 'source' => 'spec', 'provider' => ''), einvoicingAttachmentMaxSize($db));
+
+			$conf->global->EINVOICING_ATTACHMENT_MAX_SIZE = '2000000';
+			$this->assertSame(array('size' => 2000000, 'source' => 'const', 'provider' => ''), einvoicingAttachmentMaxSize($db));
+		} finally {
+			if ($savedpdp === null) {
+				unset($conf->global->EINVOICING_PDP);
+			} else {
+				$conf->global->EINVOICING_PDP = $savedpdp;
+			}
+			if ($savedmax === null) {
+				unset($conf->global->EINVOICING_ATTACHMENT_MAX_SIZE);
+			} else {
+				$conf->global->EINVOICING_ATTACHMENT_MAX_SIZE = $savedmax;
+			}
+		}
+	}
 }
