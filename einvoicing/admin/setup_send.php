@@ -153,6 +153,40 @@ if (getDolGlobalString('EINVOICING_PDP') && !getDolGlobalString('EINVOICING_PROT
 	exit;
 }
 
+// Save the text of an extra mention: a UNTDID 4451 code the dedicated options do not already cover
+if ($action == 'save_extra_untdid') {
+	$untdidCode = strtoupper(GETPOST('untdid_code', 'aZ09'));
+	$untdidText = trim(GETPOST('untdid_text', 'nohtml'));
+	$excludedUntdidCodes = array('PMT', 'PMD', 'AAB');
+
+	if (!einvoicingIsActiveUntdid4451Code($db, $untdidCode, $conf->entity, $excludedUntdidCodes)) {
+		setEventMessages($langs->trans('ErrorFieldRequired', $langs->trans('EINVOICING_UNTDID_CODE')), null, 'errors');
+	} elseif ($untdidText === '') {
+		setEventMessages($langs->trans('ErrorFieldRequired', $langs->trans('EINVOICING_MENTION_TEXT')), null, 'errors');
+	} else {
+		$result = dolibarr_set_const($db, 'EINVOICING_EXTRA_'.$untdidCode, $untdidText, 'chaine', 0, '', $conf->entity);
+		if ($result < 0) {
+			setEventMessages($langs->trans('SetupNotSaved'), null, 'errors');
+		} else {
+			setEventMessages($langs->trans('SetupSaved'), null);
+		}
+	}
+}
+
+// Delete the text of an extra mention
+if ($action == 'delete_extra_untdid') {
+	$untdidCode = strtoupper(GETPOST('untdid_code', 'aZ09'));
+
+	if (einvoicingIsActiveUntdid4451Code($db, $untdidCode, $conf->entity, array('PMT', 'PMD', 'AAB'))) {
+		$result = dolibarr_del_const($db, 'EINVOICING_EXTRA_'.$untdidCode, $conf->entity);
+		if ($result < 0) {
+			setEventMessages($langs->trans('SetupNotSaved'), null, 'errors');
+		} else {
+			setEventMessages($langs->trans('SetupSaved'), null);
+		}
+	}
+}
+
 // If we use the test mode, sync supplier invoices is not available
 //if (getDolGlobalString('EINVOICING_PDP') == 'TESTPDP') {
 //	$conf->global->EINVOICING_DISABLE_SYNC_AP_TO_DOLI = 1;
@@ -253,6 +287,14 @@ if (!getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP')) {
 	// Societe::isACompany() (and its own options), so there is nothing extra to configure here.
 	$item = $formSetup->newItem('EINVOICING_SKIP_B2C')->setAsYesNo();
 	$item->helpText = $langs->transnoentities('EINVOICING_SKIP_B2C_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+
+	// Setup conf to show the buyer's order line number (BT-132) field on the order and invoice lines.
+	// Off by default: the constant does not exist until the switch is turned on, so the switch tells
+	// the truth the module code reads.
+	$item = $formSetup->newItem('EINVOICING_BUYER_ORDER_LINE_ID')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_BUYER_ORDER_LINE_ID_HELP');
 	$item->defaultFieldValue = '0';
 	$item->cssClass = 'minwidth500';
 
@@ -473,11 +515,11 @@ if (!getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP')) {
 	print '<form method="POST" action="' . dol_escape_htmltag($_SERVER['PHP_SELF']) . '">';
 	print '<input type="hidden" name="token" value="' . newToken() . '">';
 	print '<input type="hidden" name="action" value="save_extra_untdid">';
+	print '<input type="hidden" name="page_y" value="">';
 
 	print '<table class="noborder centpercent">';
 	print '<tr class="liste_titre">';
 	print '<td>' . $langs->trans('EINVOICING_UNTDID_CODE') . '</td>';
-	print '<td>' . $langs->trans('EINVOICING_UNTDID_DESCRIPTION') . '</td>';
 	print '<td>' . $langs->trans('EINVOICING_MENTION_TEXT') . '</td>';
 	print '<td></td>';
 	print '</tr>';
@@ -490,16 +532,14 @@ if (!getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP')) {
 		$constantName = 'EINVOICING_EXTRA_' . $code;
 		$existingText = getDolGlobalString($constantName);
 		print '<option value="' . dol_escape_htmltag($code) . '"';
-		print ' data-description="' . dol_escape_htmltag($codeData['label']) . '"';
 		print ' data-existing-text="' . dol_escape_htmltag($existingText) . '"';
 		print '>' . dol_escape_htmltag($code . ' - ' . $codeData['label']) . '</option>';
 	}
 	print '</select>';
 	print '</td>';
 
-	print '<td><span id="untdid_description" class="opacitymedium"></span></td>';
 	print '<td><textarea name="untdid_text" id="untdid_text" class="minwidth500" rows="4"></textarea></td>';
-	print '<td><input type="submit" class="button" value="' . $langs->trans('Add') . '"></td>';
+	print '<td><input type="submit" class="button reposition" value="' . $langs->trans('Add') . '"></td>';
 	print '</tr>';
 	print '</table>';
 	print '</form>';
@@ -543,16 +583,11 @@ if (!getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP')) {
 $(document).ready(function() {
     // Additional Information UNTDID 4451
     var codeSelect = $("#untdid_code");
-    var description = $("#untdid_description");
     var textArea = $("#untdid_text");
 
-    if (codeSelect.length && description.length && textArea.length) {
+    if (codeSelect.length && textArea.length) {
         codeSelect.on("change", function() {
             var selectedOption = this.options[this.selectedIndex];
-
-            description.text(
-                selectedOption.getAttribute("data-description") || ""
-            );
 
             textArea.val(
                 selectedOption.getAttribute("data-existing-text") || ""

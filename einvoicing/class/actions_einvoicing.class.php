@@ -891,6 +891,9 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 					dol_syslog(__METHOD__ . " " . implode(',', $genresult['errors']));
 					$this->errors = array_merge($this->errors, $genresult['errors']);
 					$this->warnings = array();
+				} elseif ($genresult['reason'] !== '' && !defined('NOLOGIN')) {
+					// Nothing generated on purpose (excluded or transmitted invoice): say why instead of nothing
+					setEventMessages($genresult['reason'], array(), 'warnings');
 				}
 			}
 
@@ -1497,6 +1500,16 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			return $out;
 		}
 
+		// An invoice excluded from e-invoicing (B2C, out of scope, set aside by the user...) has nothing to
+		// generate. The card hides the button, but the action URL and the mass action reach this method too,
+		// and a generation would replace the ignored status by "generated", putting the invoice back on the
+		// way to the access point.
+		$status = $einvoicing->fetchLastknownInvoiceStatus($invoice->id, (string) $invoice->ref);
+		if (is_array($status) && isset($status['code']) && EInvoicing::isIgnoredStatus($status['code'])) {
+			$out['reason'] = $langs->trans('EInvoiceNotGeneratedInvoiceIgnored');
+			return $out;
+		}
+
 		$invoice->fetch_thirdparty();
 
 		$check = $einvoicing->checkRequiredinformations($invoice);
@@ -2016,6 +2029,12 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			return false;
 		}
 
+		// The buyer's order line number (BT-132) is shown on the lines only when the option is on: off
+		// by default, a constant that does not exist keeps the field hidden.
+		if (!getDolGlobalString('EINVOICING_BUYER_ORDER_LINE_ID')) {
+			return false;
+		}
+
 		return !getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP') || getDolGlobalString('EINVOICING_ONLY_GENERATE');
 	}
 
@@ -2152,7 +2171,7 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 		$sql = 'SELECT lc.lc_status FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lc';
 		$sql .= " WHERE lc.element_type = 'invoice_supplier' AND lc.element_id = f.rowid";
 		$sql .= " AND lc.lc_validation_status = 'Ok'";
-		$sql .= ' ORDER BY lc.rowid DESC LIMIT 1';
+		$sql .= ' ORDER BY lc.' . str_replace(', ', ', lc.', EInvoicing::LIFECYCLE_LATEST_FIRST) . ' LIMIT 1';
 
 		return $sql;
 	}
@@ -2162,13 +2181,19 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 	 * addressed to. Same source as EInvoicing::fetchLastknownInvoiceStatus(), which the card reads, so
 	 * a rejection is named the same way in the list and on the card (issue #973).
 	 *
+	 * The last message is found with MAX(rowid), not with ORDER BY rowid DESC LIMIT 1: the index on
+	 * (element_type, element_id, lc_validation_status) cannot give the rowid order when the validation status
+	 * is free, so MySQL 8 walked the whole table backward on its primary key, once per invoice of the list,
+	 * before sorting and limiting it (4 s for 5,000 invoices and 1,300 messages). MAX() reads the messages of
+	 * the invoice through that index.
+	 *
 	 * @return string								SQL sub query (without the surrounding parenthesis), correlated on f.rowid
 	 */
 	protected static function getCustomerLifecycleRolesSubQuery()
 	{
 		$sql = 'SELECT lc.lc_recipient_roles FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lc';
-		$sql .= " WHERE lc.element_type = 'facture' AND lc.element_id = f.rowid";
-		$sql .= ' ORDER BY lc.rowid DESC LIMIT 1';
+		$sql .= ' WHERE lc.rowid = (SELECT MAX(lcmax.rowid) FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lcmax';
+		$sql .= " WHERE lcmax.element_type = 'facture' AND lcmax.element_id = f.rowid)";
 
 		return $sql;
 	}
