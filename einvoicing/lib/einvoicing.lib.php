@@ -933,21 +933,31 @@ function einvoicingShipToFromContact($shipContact, $buyer, $outputlangs, $db)
 /**
  * Tax registrations (BT-31 / BT-32) the seller declares, in the shape the two writers consume.
  *
- * One entry only: the two identifiers answer the same question. Which one is decided by the regime,
- * not by "is a VAT number recorded", so a seller subject to VAT that left the field empty still gets
- * the explicit BADVATNUMBER message instead of a silent fallback on its SIREN (issue #560).
+ * Which one is decided by the regime, not by "is a VAT number recorded", so a seller subject to VAT
+ * that left the field empty still gets the explicit BADVATNUMBER message instead of a silent fallback
+ * on its SIREN (issue #560). A franchise seller also declares its VAT number when the buyer is abroad.
  *
- * @param	Societe		$seller		Selling company, normally $mysoc
+ * @param	Societe		$seller				Selling company, normally $mysoc
+ * @param	string		$buyerCountryCode	Country of the buyer, '' when unknown
  * @return	array<array{type:string,value:string}>	Registrations to write, possibly empty
  */
-function einvoicingSellerTaxRegistrations($seller)
+function einvoicingSellerTaxRegistrations($seller, $buyerCountryCode = '')
 {
 	if (einvoicingSellerVatRegime($seller) === 'franchise') {
 		// BT-32. In France the tax registration identifier of a company with no VAT number is its
 		// SIREN, which idprof1 holds; it is already what BT-30 carries under the scheme 0002.
 		$taxId = trim((string) ($seller->idprof1 ?? ''));
+		$registrations = $taxId !== '' ? array(array('type' => 'FC', 'value' => $taxId)) : array();
 
-		return $taxId !== '' ? array(array('type' => 'FC', 'value' => $taxId)) : array();
+		// E-reporting of an international sale (flux 10, G2.33 / G1.102) requires the seller VAT
+		// number, which a franchise seller may hold. A domestic document is left as it was (issue #1351).
+		$vatNumber = trim((string) $seller->tva_intra);
+		$sellerCountryCode = (string) $seller->country_code;
+		if ($vatNumber !== '' && $buyerCountryCode !== '' && $sellerCountryCode !== '' && $buyerCountryCode !== $sellerCountryCode) {
+			array_unshift($registrations, array('type' => 'VA', 'value' => $vatNumber));
+		}
+
+		return $registrations;
 	}
 
 	$vatNumber = trim((string) ($seller->tva_intra ?? ''));
