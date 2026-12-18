@@ -462,6 +462,47 @@ class CIIProfileShapeTest extends CommonClassTest
 	}
 
 	/**
+	 * The extra mentions of the setup (BT-21 / BT-22) are written as one note each, with their
+	 * UNTDID 4451 code, on every profile but MINIMUM, whose schema has no ram:IncludedNote (#1371).
+	 *
+	 * @return void
+	 */
+	public function testExtraMentionsAreWrittenAsNotes()
+	{
+		global $db;
+
+		$protocol = new CIIProtocol($db);
+		$schemaDir = dol_buildpath('/einvoicing/vendor/horstoeko/zugferd/src/schema', 0);
+		$data = $this->baseInvoiceData();
+		$data['documentNotes'] = [
+			['subjectCode' => 'AAI', 'content' => 'Mention AAI & co'],
+			['subjectCode' => 'REG', 'content' => 'RCS Poitiers 892 304 189'],
+		];
+
+		foreach (CIIProtocol::SUPPORTED_XML_PROFILES as $profile) {
+			$doc = new DOMDocument();
+			$this->assertTrue($doc->loadXML($protocol->buildXML($data, $this->baseLinesData(), $profile)));
+			$xpath = new DOMXPath($doc);
+			$xpath->registerNamespace('rsm', 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100');
+			$xpath->registerNamespace('ram', 'urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100');
+			$notes = [];
+			foreach ($xpath->query('/rsm:CrossIndustryInvoice/rsm:ExchangedDocument/ram:IncludedNote') as $note) {
+				$notes[$xpath->evaluate('string(ram:SubjectCode)', $note)] = $xpath->evaluate('string(ram:Content)', $note);
+			}
+			if ($profile === 'MINIMUM') {
+				$this->assertSame([], $notes, 'MINIMUM declares no note');
+				continue;
+			}
+			$this->assertSame('Mention AAI & co', $notes['AAI'] ?? null, $profile . ' must carry the AAI mention');
+			$this->assertSame('RCS Poitiers 892 304 189', $notes['REG'] ?? null, $profile . ' must carry the REG mention');
+			$xsd = $schemaDir . '/FACTUR-X_' . (['BASICWL' => 'BASIC-WL', 'EXTENDEDFR' => 'EXTENDED'][$profile] ?? $profile) . '.xsd';
+			$previous = libxml_use_internal_errors(true);
+			$this->assertTrue($doc->schemaValidate($xsd), $profile . ' with notes must validate against its schema');
+			libxml_use_internal_errors($previous);
+		}
+	}
+
+	/**
 	 * The buyer routing code travels as a second ram:GlobalID of the buyer party, and only the
 	 * EXTENDED profiles may carry it.
 	 *

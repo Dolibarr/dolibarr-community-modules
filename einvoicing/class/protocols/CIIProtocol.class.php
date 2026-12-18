@@ -3172,6 +3172,13 @@ class CIIProtocol extends AbstractProtocol
 				$note->appendChild($doc->createElement('ram:Content', einvoicingXmlText($invoiceData['documentNoteADN'])));
 				$note->appendChild($doc->createElement('ram:SubjectCode', 'ADN'));
 			}
+			// The extra mentions of the setup (BT-21 / BT-22), one note per UNTDID 4451 code
+			foreach ((array) ($invoiceData['documentNotes'] ?? array()) as $extraNote) {
+				$note = $doc->createElement('ram:IncludedNote');
+				$exDoc->appendChild($note);
+				$note->appendChild($doc->createElement('ram:Content', einvoicingXmlText($extraNote['content'])));
+				$note->appendChild($doc->createElement('ram:SubjectCode', $extraNote['subjectCode']));
+			}
 		}
 
 		//$root->appendChild($doc->createTextNode("\n "));
