@@ -222,6 +222,7 @@ class PDPProviderManager
 				'is_enabled' => 1,
 				'prod_account_admin_url' => null,
 				'test_account_admin_url' => null,
+				'max_attachment_size' => 0,
 			);
 		}
 	}
@@ -229,7 +230,7 @@ class PDPProviderManager
 	/**
 	 * Get all registered providers configuration.
 	 *
-	 * @return array<string,array{class:string,classpath?:string,position:int,provider_countries:string[],provider_name:string,description:string,is_enabled:int<0,1>,prod_account_admin_url:?string,test_account_admin_url:?string}>	Provider list
+	 * @return array<string,array{class:string,classpath?:string,position:int,provider_countries:string[],provider_name:string,description:string,is_enabled:int<0,1>,prod_account_admin_url:?string,test_account_admin_url:?string,max_attachment_size?:int}>	Provider list
 	 */
 	public function getAllProviders()
 	{
@@ -284,6 +285,9 @@ class PDPProviderManager
 		'@phan-var-force AbstractPDPProvider $provider';
 		/** @var AbstractPDPProvider $provider */
 		$provider->providerName = $name;
+		// Limit of the platform on an attached file, declared in the provider entry (by a hook for an
+		// external module). Bytes; anything else than a positive integer means no declared limit.
+		$provider->maxAttachmentSize = max(0, (int) ($this->providersList[$name]['max_attachment_size'] ?? 0));
 
 		return $provider;
 	}

@@ -62,6 +62,13 @@ abstract class AbstractPDPProvider
 	/** @var string Help message to guide users in obtaining credentials for this provider */
 	public $helpToGetCredentials;
 
+	/**
+	 * @var int Largest attached file (BG-24) the platform accepts, in bytes, 0 when it publishes none.
+	 *          Set by PDPProviderManager::getProvider() from the 'max_attachment_size' key of the provider
+	 *          entry, which an external module can fill in its addPDPProviders hook.
+	 */
+	public $maxAttachmentSize = 0;
+
 	public static $EINVOICING_LAST_IMPORT_KEY;
 
 
@@ -206,6 +213,29 @@ abstract class AbstractPDPProvider
 	public function hasValidator(): bool
 	{
 		return !empty($this->config['has_validator']);
+	}
+
+	/**
+	 * Largest file the platform accepts as an attachment of the e-invoice (BG-24), in bytes.
+	 *
+	 * Each platform sets its own limit and the norm leaves it to them: the DGFiP external specifications
+	 * only say a flow is refused with IRR_TAILLE_PJ when an attachment is above "the allowed limit".
+	 * So a provider answers only with a figure its platform publishes, and 0 otherwise; the caller then
+	 * falls back on the limit of the specifications (einvoicingAttachmentMaxSize()).
+	 *
+	 * The figure comes from 'max_attachment_size' in the config of the provider, else from the same key
+	 * in its entry of the provider list (hook addPDPProviders for an external module). Override this
+	 * method when the platform gives its limit through its API.
+	 *
+	 * @return int	Bytes, 0 when the platform publishes no limit
+	 */
+	public function getMaxAttachmentSize(): int
+	{
+		if (!empty($this->config['max_attachment_size'])) {
+			return max(0, (int) $this->config['max_attachment_size']);
+		}
+
+		return max(0, (int) $this->maxAttachmentSize);
 	}
 
 	/**
