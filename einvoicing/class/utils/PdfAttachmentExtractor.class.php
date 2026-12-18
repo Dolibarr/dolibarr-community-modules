@@ -352,7 +352,7 @@ class PdfAttachmentExtractor extends tcpdi_parser
 					case 3:		// Average
 						$value += intdiv($left + $up, 2);
 						break;
-					case 4:		// Path
+					case 4:		// Paeth
 						$p = $left + $up - $upLeft;
 						$pa = abs($p - $left);
 						$pb = abs($p - $up);
@@ -582,7 +582,7 @@ class PdfAttachmentExtractor extends tcpdi_parser
 	 */
 	public function extractObjectStream($key)
 	{
-		if ((float) DOL_VERSION <= 21.0) {
+		if ((float) DOL_VERSION <= 24.0) {
 			$object = $this->getObjectVal(array(PDF_TYPE_OBJREF, $key[0], $key[1]));
 			if ($object[0] !== PDF_TYPE_STREAM || !isset($object[1][1]['/First'][1])) {
 				return;        // not an object stream, the parent skips it as well
