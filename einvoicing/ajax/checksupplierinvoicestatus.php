@@ -132,7 +132,7 @@ if ($objectID) {
 	$sql = "SELECT rowid, flow_id, lc_status, lc_reason_code, lc_recipient_roles, lc_validation_status FROM ".MAIN_DB_PREFIX."einvoicing_lifecycle_msg";
 	$sql .= " WHERE element_type = '".$db->escape($invoice->element)."'";
 	$sql .= " AND element_id = ".(int) $invoice->id;
-	$sql .= " ORDER BY rowid DESC LIMIT 1";
+	$sql .= " ORDER BY ".EInvoicing::LIFECYCLE_LATEST_FIRST." LIMIT 1";
 
 	$lcId = 0;
 	$flowId = 0;
