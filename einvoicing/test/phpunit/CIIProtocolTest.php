@@ -1090,6 +1090,40 @@ class CIIProtocolTest extends CommonClassTest
 	}
 
 	/**
+	 * eiProductRef() must build the exact string Product::create() stores for the same input: the
+	 * lookup and the two creation call sites of _findOrCreateProductFromEinvoiceLine() all build the
+	 * 'EI-' reference through this one helper, and the two drifted apart once already (PR #867 fixed
+	 * dol_sanitizeFileName() alone, leaving dol_string_nospecial() - a space among the characters it
+	 * touches - still able to make the lookup miss a product the creation had itself just stored under
+	 * a different string).
+	 *
+	 * @return void
+	 */
+	public function testEiProductRefIsWhatProductCreateStores()
+	{
+		global $db, $user;
+
+		if (empty($user->id)) {
+			$user->fetch(1);
+		}
+
+		foreach (array('A1234|10|42', 'Réf [A] = 1,5m', "L'étagère, modèle 'A'") as $vendorRef) {
+			$ref = CIIProtocol::eiProductRef($vendorRef);
+
+			$product = new Product($db);
+			$product->ref = $ref;
+			$product->label = 'Bench product for eiProductRef - ' . uniqid();
+			$product->type = Product::TYPE_PRODUCT;
+			$product->status = 0;
+			$product->status_buy = 1;
+
+			$resCreate = $product->create($user);
+			$this->assertGreaterThan(0, $resCreate, 'could not create the bench product for "' . $vendorRef . '": ' . $product->error);
+			$this->assertSame($ref, $product->ref, 'Product::create() stored a different reference than eiProductRef() computed for "' . $vendorRef . '": the lookup built from the same helper would miss it');
+		}
+	}
+
+	/**
 	 * A product created at import gets no barcode by default: the codes of our numbering are not to be
 	 * spent on vendor products (#1159).
 	 *

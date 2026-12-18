@@ -97,6 +97,28 @@ class SupplierInvoiceHelper
 	}
 
 	/**
+	 * Gap between BT-112 and BT-109 plus BT-110 that an EXTENDED profile tolerates (BR-FREXT-CO-15).
+	 *
+	 * A vendor pricing VAT included rounds the three totals apart: 9.99 gives 8.33 and 1.67.
+	 *
+	 * @param	array<string,mixed>	$parsedHeader	Header data of the received document
+	 * @return	float								BT-112 - BT-109 - BT-110, 0 when the totals add up or the gap exceeds the tolerance
+	 */
+	public static function extendedGrandTotalGap(array $parsedHeader): float
+	{
+		if (!isset($parsedHeader['grandTotalAmount'], $parsedHeader['taxBasisTotalAmount'], $parsedHeader['taxTotalAmount'])) {
+			return 0.0;
+		}
+
+		$gap = round((float) $parsedHeader['grandTotalAmount'] - (float) $parsedHeader['taxBasisTotalAmount'] - (float) $parsedHeader['taxTotalAmount'], 2);
+		if (einvoicingAmountsEqual($gap, 0.0) || abs($gap) > self::extendedTolerance($parsedHeader) + 0.0001) {
+			return 0.0;
+		}
+
+		return $gap;
+	}
+
+	/**
 	 * Sign that turns the amounts of a supplier invoice into those of the document it was imported from.
 	 *
 	 * Dolibarr stores a credit note negative and the document announces it positive, unless its issuer
@@ -348,6 +370,10 @@ class SupplierInvoiceHelper
 			foreach ($details['vat_by_rate'] as $rate => $rateDetails) {
 				$details['vat_by_rate'][$rate]['vat_amount'] = $sign * $rateDetails['vat_amount'];
 				$details['vat_by_rate'][$rate]['vat_basis_amount'] = $sign * $rateDetails['vat_basis_amount'];
+				foreach ($rateDetails['by_category'] as $category => $categoryDetails) {
+					$details['vat_by_rate'][$rate]['by_category'][$category]['vat_amount'] = $sign * $categoryDetails['vat_amount'];
+					$details['vat_by_rate'][$rate]['by_category'][$category]['vat_basis_amount'] = $sign * $categoryDetails['vat_basis_amount'];
+				}
 			}
 
 			// VAT excl. and VAT incl. totals. Both are confronted with what the invoice is expected to
@@ -372,14 +398,40 @@ class SupplierInvoiceHelper
 			}
 
 			$dolSupplierInvoiceVatDetails = $details['vat_by_rate'];
+
+			// BT-118 (categoryCode) can open two breakdown groups at the same rate - typically E (exempt)
+			// and O (out of scope), both at 0% - that $currentRate alone cannot tell apart below. Count
+			// them per rate so a single group at a rate keeps comparing against the plain per-rate total
+			// (the vast majority of invoices, including every one imported before vat_src_code was kept).
+			$headerVatGroupsPerRate = array();
+			foreach ($parsedHeader['taxBreakdown'] as $taxDetailsByRate) {
+				if (($taxDetailsByRate['typeCode'] ?? null) === 'VAT') {
+					$rateKey = (string) price2num($taxDetailsByRate['rateApplicablePercent'] ?? 0);
+					$headerVatGroupsPerRate[$rateKey] = ($headerVatGroupsPerRate[$rateKey] ?? 0) + 1;
+				}
+			}
+
 			foreach ($parsedHeader['taxBreakdown'] as $taxDetailsByRate) {
 				if ($taxDetailsByRate['typeCode'] === 'VAT') {
 					// BT-119 is absent from a group outside the scope of VAT (BR-O-05) and optional for an
 					// exempt one: its lines are imported at a zero rate, so that is the rate to look for.
 					$currentRate = (string) price2num($taxDetailsByRate['rateApplicablePercent'] ?? 0);
 					if (array_key_exists($currentRate, $dolSupplierInvoiceVatDetails)) {
-						$dolVatAmount = $dolSupplierInvoiceVatDetails[$currentRate]['vat_amount'];
-						$dolVatBasis = $dolSupplierInvoiceVatDetails[$currentRate]['vat_basis_amount'];
+						$rateDetails = $dolSupplierInvoiceVatDetails[$currentRate];
+
+						// Several categories share this rate in the document: split the Dolibarr total back
+						// by category, but only when the lines actually carry one - an invoice imported
+						// before vat_src_code was kept on reception has none, and splitting then would
+						// compare against an empty bucket instead of the merged total it really has.
+						$currentCategory = trim((string) ($taxDetailsByRate['categoryCode'] ?? ''));
+						if (($headerVatGroupsPerRate[$currentRate] ?? 0) > 1
+							&& $currentCategory !== ''
+							&& isset($rateDetails['by_category'][$currentCategory])) {
+							$rateDetails = $rateDetails['by_category'][$currentCategory];
+						}
+
+						$dolVatAmount = $rateDetails['vat_amount'];
+						$dolVatBasis = $rateDetails['vat_basis_amount'];
 
 						if (!self::areAmountsEqual($dolVatBasis, $taxDetailsByRate['basisAmount'])
 							&& !self::withinExtendedTolerance($dolVatBasis, $taxDetailsByRate['basisAmount'], $parsedHeader, $currentRate)) {
@@ -427,7 +479,7 @@ class SupplierInvoiceHelper
 	 *
 	 * @param FactureFournisseur 	$supplierInvoice 	The supplier invoice object
 	 * @param int 					$vatComputeMode 	The VAT mode used to calculate VAT amounts
-	 * @return array{total_ht: float, total_ttc: float, total_tva: float, vat_by_rate: array<string, array{vat_amount: float, vat_basis_amount: float}>}
+	 * @return array{total_ht: float, total_ttc: float, total_tva: float, vat_by_rate: array<string, array{vat_amount: float, vat_basis_amount: float, by_category: array<string, array{vat_amount: float, vat_basis_amount: float}>}>}
 	 */
 	private static function getInvoiceDetailsForComparison(FactureFournisseur $supplierInvoice, $vatComputeMode)
 	{
@@ -471,12 +523,22 @@ class SupplierInvoiceHelper
 
 		foreach ($supplierInvoice->lines as $line) {
 			$rate = (string) price2num($line->tva_tx);
+			// BT-118: tells apart several VAT categories sharing one rate (e.g. E and O, both at 0%).
+			$category = trim($line->vat_src_code);
 			// BT-114 travels on a line of its own, which counts in the totals of the invoice and in no
 			// taxable base: it opens no rate of its own either (issue #994).
 			$isRoundingLine = self::isRoundingLine($line);
 
 			if (!$isRoundingLine && !isset($details['vat_by_rate'][$rate])) {
 				$details['vat_by_rate'][$rate] = array(
+					'vat_basis_amount' => 0,
+					'vat_amount' => 0,
+					'by_category' => array()
+				);
+			}
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+			if (!$isRoundingLine && !isset($details['vat_by_rate'][$rate]['by_category'][$category])) {
+				$details['vat_by_rate'][$rate]['by_category'][$category] = array(
 					'vat_basis_amount' => 0,
 					'vat_amount' => 0
 				);
@@ -521,8 +583,14 @@ class SupplierInvoiceHelper
 			$lineTotalTtc = floatval($lineTotals[2]);
 
 			if (!$isRoundingLine) {
+				// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
 				$details['vat_by_rate'][$rate]['vat_basis_amount'] += $lineTotalHt;
+				// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
 				$details['vat_by_rate'][$rate]['vat_amount'] += $lineVatAmount;
+				// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+				$details['vat_by_rate'][$rate]['by_category'][$category]['vat_basis_amount'] += $lineTotalHt;
+				// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+				$details['vat_by_rate'][$rate]['by_category'][$category]['vat_amount'] += $lineVatAmount;
 			}
 
 			$details['total_ht'] += $lineTotalHt;
@@ -538,7 +606,11 @@ class SupplierInvoiceHelper
 
 		foreach ($details['vat_by_rate'] as $rate => $rateDetails) {
 			// Use floatval() to cast to float because parsed data from einvoice are of type 'float'
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
 			$details['vat_by_rate'][$rate]['vat_amount'] = floatval(price2num($details['vat_by_rate'][$rate]['vat_amount'], $roundPrecision));
+			foreach ($rateDetails['by_category'] as $category => $categoryDetails) {
+				$details['vat_by_rate'][$rate]['by_category'][$category]['vat_amount'] = floatval(price2num($categoryDetails['vat_amount'], $roundPrecision));
+			}
 		}
 
 		// Use floatval() to cast to float because parsed data from einvoice are of type 'float'
@@ -550,10 +622,10 @@ class SupplierInvoiceHelper
 	}
 
 	/**
-	 * Return VAT details (by VAT rate) from a supplier invoice
+	 * Return VAT details (by VAT rate, and within each rate by VAT category) from a supplier invoice
 	 *
 	 * @param FactureFournisseur $supplierInvoice The supplier invoice object
-	 * @return array<string, array{vat_amount: float, vat_basis_amount: float}>
+	 * @return array<string, array{vat_amount: float, vat_basis_amount: float, by_category: array<string, array{vat_amount: float, vat_basis_amount: float}>}>
 	 */
 	public static function getVatDetails(FactureFournisseur $supplierInvoice): array
 	{
@@ -566,9 +638,19 @@ class SupplierInvoiceHelper
 			}
 
 			$rate = (string) price2num($line->tva_tx);
+			// BT-118: tells apart several VAT categories sharing one rate (e.g. E and O, both at 0%).
+			$category = trim($line->vat_src_code);
 
 			if (!isset($vatByRate[$rate])) {
 				$vatByRate[$rate] = array(
+					'vat_basis_amount' => 0,
+					'vat_amount' => 0,
+					'by_category' => array()
+				);
+			}
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+			if (!isset($vatByRate[$rate]['by_category'][$category])) {
+				$vatByRate[$rate]['by_category'][$category] = array(
 					'vat_basis_amount' => 0,
 					'vat_amount' => 0
 				);
@@ -576,6 +658,10 @@ class SupplierInvoiceHelper
 
 			$vatByRate[$rate]['vat_basis_amount'] += $line->total_ht;
 			$vatByRate[$rate]['vat_amount'] += $line->total_tva;
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+			$vatByRate[$rate]['by_category'][$category]['vat_basis_amount'] += $line->total_ht;
+			// @phan-suppress-next-line PhanTypeArraySuspiciousNullable
+			$vatByRate[$rate]['by_category'][$category]['vat_amount'] += $line->total_tva;
 		}
 		return $vatByRate;
 	}

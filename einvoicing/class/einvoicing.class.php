@@ -607,6 +607,13 @@ class EInvoicing
 	];
 
 	/**
+	 * SQL order giving the current lifecycle status of an invoice first, among its rows of
+	 * llx_einvoicing_lifecycle_msg. By date, not by rowid: a status received may be recorded after a
+	 * newer one (a flow read late or imported again), and it then only belongs to the history.
+	 */
+	const LIFECYCLE_LATEST_FIRST = 'date_creation DESC, rowid DESC';
+
+	/**
 	 * Name, into llx_einvoicing_extrafields, of the mark left on a supplier invoice the import could
 	 * not make total what the received document announces. Holds the announced BT-110 and BT-112, so
 	 * the block it carries can be lifted the moment the invoice totals them (issue #861).
@@ -2140,8 +2147,8 @@ class EInvoicing
 				$resprints .= '<script type="text/javascript">
 				(function(){
 					function einvoiceCheckDirectory(){
-						$("#einvoice-directory").html("' . dol_escape_js($langs->trans("EInvoicingDirectoryChecking")) . '").addClass("opacitymedium");
-						$.get("' . $urlajaxdir . '", { token: "' . currentToken() . '", ref: "' . dol_escape_js($object->ref) . '" }, function(data){
+						$("#einvoice-directory").html("' . dol_escape_js($langs->trans("EInvoicingDirectoryChecking"), 2) . '").addClass("opacitymedium");
+						$.get("' . $urlajaxdir . '", { token: "' . currentToken() . '", ref: "' . dol_escape_js($object->ref, 2) . '" }, function(data){
 							if (typeof data === "string") { try { data = JSON.parse(data); } catch(e){ console.error("checkdirectory: not JSON", data); return; } }
 							$("#einvoice-directory").html(data.html || "").removeClass("opacitymedium");
 						}, "text").fail(function(x){ console.error("checkdirectory ajax", x.status, x.statusText); });
@@ -2324,7 +2331,7 @@ class EInvoicing
 
                     $.get("' . $urlajax . '", {
                         token: "' . currentToken() . '",
-                        ref: "' . dol_escape_js($object->ref) . '"
+                        ref: "' . dol_escape_js($object->ref, 2) . '"
                     }, function (data) {
     					if (typeof data === "string") {
 	        				try {
@@ -2550,7 +2557,7 @@ class EInvoicing
 			$sql .= " WHERE element_type = '" . $this->db->escape($object->element) . "'";
 			$sql .= " AND element_id = " . (int) $object->id;
 			$sql .= " AND lc_validation_status = 'Ok'";
-			$sql .= " ORDER BY rowid DESC LIMIT 1";
+			$sql .= " ORDER BY " . self::LIFECYCLE_LATEST_FIRST . " LIMIT 1";
 			$resql = $this->db->query($sql);
 			$obj = null;
 			if ($resql && $this->db->num_rows($resql) > 0) {
@@ -2595,7 +2602,7 @@ class EInvoicing
 			$sql .= " FROM " . $this->db->prefix() . "einvoicing_lifecycle_msg";
 			$sql .= " WHERE element_type = '" . $this->db->escape($object->element) . "'";
 			$sql .= " AND element_id = " . (int) $object->id;
-			$sql .= " ORDER BY rowid DESC LIMIT 1";
+			$sql .= " ORDER BY " . self::LIFECYCLE_LATEST_FIRST . " LIMIT 1";
 			$resql = $this->db->query($sql);
 			if ($resql && $this->db->num_rows($resql) > 0) {
 				$obj = $this->db->fetch_object($resql);
@@ -2638,11 +2645,11 @@ class EInvoicing
 						var countCheckInvoiceStatus = 1;
 
                         function checkSupplierInvoiceStatus() {
-                            console.log("checkSupplierInvoiceStatus Last LC message for invoice is STATUS_AWAITING_VALIDATION, so we check invoice status (try " + countCheckInvoiceStatus + ") to url '.dol_escape_js($urlajax).'...");
+                            console.log("checkSupplierInvoiceStatus Last LC message for invoice is STATUS_AWAITING_VALIDATION, so we check invoice status (try " + countCheckInvoiceStatus + ") to url '.dol_escape_js($urlajax, 2).'...");
 
                             $.get("' . $urlajax . '", {
                                 token: "' . currentToken() . '",
-                                id: "' . dol_escape_js($object->id) . '"
+                                id: "' . dol_escape_js($object->id, 2) . '"
                             }, function (data) {
                                 if (!data || typeof data.statusvalidationlabel === "undefined") {
                                     console.log("checkSupplierInvoiceStatus no data returned");
@@ -2933,7 +2940,7 @@ class EInvoicing
 			f.method = "post";
 			f.action = "' . $addUrl . '";
 			var fields = {
-				token: "' . dol_escape_js($addToken) . '",
+				token: "' . dol_escape_js($addToken, 2) . '",
 				action: "pdp_addrouting",
 				new_routing_id: document.getElementById("pdp_new_routing_id").value,
 				new_routing_info: document.getElementById("pdp_new_routing_info").value

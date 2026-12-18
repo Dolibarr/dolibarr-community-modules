@@ -2037,6 +2037,11 @@
 							"the line amounts are read from the invoice instead of being recomputed"
 						],
 						[
+							"`EINVOICING_BUYER_ORDER_LINE_ID`",
+							"OUT",
+							"the field of the buyer's order line number (BT-132) on the order and invoice lines, off by default"
+						],
+						[
 							"`EINVOICING_PMT`, `EINVOICING_PMD`, `EINVOICING_AAB`",
 							"OUT",
 							"the text of the three legal notes; empty falls back on the translation"

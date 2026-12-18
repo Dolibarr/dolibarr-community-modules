@@ -82,6 +82,7 @@ The `doc/` directory holds what does not fit in this page:
   - [`ADD-A-PDP-PROVIDER.md`](doc/ADD-A-PDP-PROVIDER.md) — adding support for another access point.
   - [`SUPERPDP-AUTHORIZATION-CODE.md`](doc/SUPERPDP-AUTHORIZATION-CODE.md) — the OAuth enrolment flow.
   - [`FUNCTION-MAP.md`](doc/FUNCTION-MAP.md) — the generated map of the module's functions.
+  - [`API.md`](doc/API.md) — the REST API routes (`/api/index.php/einvoicingapi/...`).
 
 ## Licenses
 
