@@ -1898,12 +1898,13 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					}
 				}
 
-				if (!empty($document->tracking_idref) && is_object($obj)) {
+				// tracking_idref may be the trackingId of the flow (the invoice ref we sent), so $obj is not required
+				if (!empty($document->tracking_idref)) {
 					require_once DOL_DOCUMENT_ROOT . '/compta/facture/class/facture.class.php';
 					$factureObj = new Facture($this->db);
 					$res = $factureObj->fetch(0, $document->tracking_idref);
 					if ($res < 0) {
-						return array('res' => -1, 'message' => "Failed to fetch customer invoice for flowId: " . $flowId . " using syncref from einvoicing_extlinks table: " . $obj->tracking_idref);
+						return array('res' => -1, 'message' => "Failed to fetch customer invoice for flowId: " . $flowId . " using ref: " . $document->tracking_idref);
 					}
 					$document->fk_element_id = !empty($factureObj->id) ? $factureObj->id : 0;
 					$document->tracking_idref = !empty($factureObj->ref) ? $factureObj->ref : $document->tracking_idref . ' (NOTFOUND)'; // Probably the customer invoice is sent from another system that use the same PDP account
