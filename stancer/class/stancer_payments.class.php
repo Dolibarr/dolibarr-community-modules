@@ -106,20 +106,20 @@ class Stancer_payments extends CommonObject
 	public const RUNNING_STATUS = array(self::STATUS_AUTHORIZED, self::STATUS_CAPTURE_SENT, self::STATUS_TO_CAPTURE);
 
 	// internal stancer status
-	static public $tab_status = array(
-		'-10'=>'error',
-		'-1'=>'hidden',
-		'0'=>'draft',
-		'1'=>'authorized',
-		'2'=>'captured',
-		'3'=>'capture_sent',
-		'4'=>'disputed',
-		'5'=>'expired',
-		'6'=>'failed',
-		'7'=>'refused',
-		'8'=>'to_capture',
-		'9'=>'canceled',
-		'10'=>'validated'
+	public static $tab_status = array(
+		'-10' => 'error',
+		'-1' => 'hidden',
+		'0' => 'draft',
+		'1' => 'authorized',
+		'2' => 'captured',
+		'3' => 'capture_sent',
+		'4' => 'disputed',
+		'5' => 'expired',
+		'6' => 'failed',
+		'7' => 'refused',
+		'8' => 'to_capture',
+		'9' => 'canceled',
+		'10' => 'validated'
 	);
 
 	public $tab_response = array(
@@ -245,34 +245,34 @@ class Stancer_payments extends CommonObject
 	/**
 	 * @var array  Array with all fields and their property. Do not use it as a static var. It may be modified by constructor.
 	 */
-	public $fields=array(
-		'rowid' => array('type'=>'integer', 'label'=>'TechnicalID', 'enabled'=>'1', 'position'=>1, 'notnull'=>1, 'visible'=>0, 'noteditable'=>'1', 'index'=>1, 'css'=>'left', 'comment'=>"Id"),
-		'stancer_id' => array('type'=>'varchar(30)', 'label'=>'StancerAccountID', 'enabled'=>'1', 'position'=>20, 'notnull'=>1, 'visible'=>1, 'index'=>1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"Reference of object"),
-		'amount' => array('type'=>'integer', 'label'=>'Amount', 'enabled'=>'1', 'position'=>115, 'notnull'=>0, 'visible'=>1, 'default'=>'null', 'isameasure'=>'1', 'help'=>"Amount in cents", 'validate'=>'1',),
-		'fee' => array('type'=>'integer', 'label'=>'Fees', 'enabled'=>'1', 'position'=>116, 'notnull'=>0, 'visible'=>1, 'default'=>'null', 'isameasure'=>'1', 'help'=>"Fee in cents", 'validate'=>'1',),
-		'currency' => array('type'=>'varchar(4)', 'label'=>'Currency', 'enabled'=>'1', 'position'=>50, 'notnull'=>0, 'visible'=>-1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"Currency"),
-		'description' => array('type'=>'varchar(64)', 'label'=>'Description', 'enabled'=>'1', 'position'=>60, 'notnull'=>0, 'visible'=>1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"The payment description"),
-		'order_id' => array('type'=>'varchar(36)', 'label'=>'StancerOrderID', 'enabled'=>'1', 'position'=>70, 'notnull'=>0, 'visible'=>-1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"Your reference id"),
-		'unique_id' => array('type'=>'varchar(36)', 'label'=>'StancerUniqueID', 'enabled'=>'1', 'position'=>80, 'notnull'=>0, 'visible'=>1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"Your unicity key"),
-		'grouped_invoice_ids' => array('type'=>'text', 'label'=>'StancerGroupedInvoiceIds', 'enabled'=>'1', 'position'=>81, 'notnull'=>0, 'visible'=>-1, 'validate'=>'1', 'comment'=>"Comma-separated list of Dolibarr invoice ids when this Stancer payment groups several same-day invoices for the same customer"),
-		'partial_payment' => array('type'=>'integer', 'label'=>'StancerPartialPayment', 'enabled'=>'1', 'position'=>82, 'notnull'=>0, 'visible'=>-1, 'default'=>'0', 'validate'=>'1', 'comment'=>"1 when this payment only covers the deposit percentage of the source order or proposal"),
-		'method' => array('type'=>'varchar(4)', 'label'=>'Method', 'enabled'=>'1', 'position'=>90, 'notnull'=>0, 'visible'=>1, 'arrayofkeyval'=>array('' => '', 'card'=>'CB', 'sepa'=>'SEPA'), 'validate'=>'1', 'comment'=>"The payment method used to pay"),
-		'card' => array('type'=>'varchar(30)', 'label'=>'StancerCBCard', 'enabled'=>'1', 'position'=>100, 'notnull'=>0, 'visible'=>1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"If present, will perform a credit card payment"),
-		'sepa' => array('type'=>'varchar(30)', 'label'=>'SEPA', 'enabled'=>'1', 'position'=>110, 'notnull'=>0, 'visible'=>1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"If present, will perform a SEPA payment"),
-		'customer' => array('type'=>'varchar(30)', 'label'=>'StancerCustomer', 'enabled'=>'1', 'position'=>120, 'notnull'=>0, 'visible'=>1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"If present, will link payment to customer"),
-		'refunds' => array('type'=>'text', 'label'=>'refunds', 'enabled'=>'1', 'position'=>130, 'notnull'=>0, 'visible'=>-1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"Array of refund object"),
-		'response' => array('type'=>'varchar(4)', 'label'=>'response', 'enabled'=>'1', 'position'=>150, 'notnull'=>0, 'visible'=>-1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"The response of the bank processing"),
-		'capture' => array('type'=>'boolean', 'label'=>'capture', 'enabled'=>'1', 'position'=>160, 'notnull'=>0, 'visible'=>-1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"Capture immediately the payment"),
-		'created' => array('type'=>'datetime', 'label'=>'created', 'enabled'=>'1', 'position'=>170, 'notnull'=>0, 'visible'=>-1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"The Unix timestamp representing creation date of the object in local time"),
-		'date_bank' => array('type'=>'timestamp', 'label'=>'date_bank', 'enabled'=>'1', 'position'=>180, 'notnull'=>0, 'visible'=>-1, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"Timestamp of the delivery date of the funds traded by the bank"),
-		'live_mode' => array('type'=>'boolean', 'label'=>'live_mode', 'enabled'=>'1', 'position'=>190, 'notnull'=>0, 'visible'=>3, 'showoncombobox'=>'1', 'validate'=>'1', 'comment'=>"Test or Live mode"),
-		'fk_soc' => array('type'=>'integer:VIEW ON CONSTRUCT FOR DOL VERSION HANDLE'),
-		'date_creation' => array('type'=>'datetime', 'label'=>'DateCreation', 'enabled'=>'1', 'position'=>500, 'notnull'=>1, 'visible'=>1,),
-		'tms' => array('type'=>'timestamp', 'label'=>'DateModification', 'enabled'=>'1', 'position'=>501, 'notnull'=>0, 'visible'=>-2,),
-		'fk_user_creat' => array('type'=>'integer:User:user/class/user.class.php', 'label'=>'UserAuthor', 'picto'=>'user', 'enabled'=>'1', 'position'=>510, 'notnull'=>0, 'visible'=>-2, 'foreignkey'=>'user.rowid', 'csslist'=>'tdoverflowmax150',),
-		'fk_user_modif' => array('type'=>'integer:User:user/class/user.class.php', 'label'=>'UserModif', 'picto'=>'user', 'enabled'=>'1', 'position'=>511, 'notnull'=>0, 'visible'=>-2, 'csslist'=>'tdoverflowmax150',),
-		'status' => array('type'=>'integer', 'label'=>'Status', 'enabled'=>'1', 'position'=>2000, 'notnull'=>1, 'visible'=>1, 'index'=>1, 'arrayofkeyval'=>array('0' =>'draft', '1'=>'authorized', '2'=>'captured', '3'=>'capture_sent', '4'=>'disputed', '5'=>'expired', '6'=>'failed', '7'=>'refused', '8'=>'to_capture'), 'validate'=>'1',),
-		'entity' => array('type'=>'integer', 'label'=>'Entity', 'enabled'=>'1', 'position'=>3000, 'notnull'=>1, 'visible'=>0,)
+	public $fields = array(
+		'rowid' => array('type' => 'integer', 'label' => 'TechnicalID', 'enabled' => '1', 'position' => 1, 'notnull' => 1, 'visible' => 0, 'noteditable' => '1', 'index' => 1, 'css' => 'left', 'comment' => "Id"),
+		'stancer_id' => array('type' => 'varchar(30)', 'label' => 'StancerAccountID', 'enabled' => '1', 'position' => 20, 'notnull' => 1, 'visible' => 1, 'index' => 1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "Reference of object"),
+		'amount' => array('type' => 'integer', 'label' => 'Amount', 'enabled' => '1', 'position' => 115, 'notnull' => 0, 'visible' => 1, 'default' => 'null', 'isameasure' => '1', 'help' => "Amount in cents", 'validate' => '1',),
+		'fee' => array('type' => 'integer', 'label' => 'Fees', 'enabled' => '1', 'position' => 116, 'notnull' => 0, 'visible' => 1, 'default' => 'null', 'isameasure' => '1', 'help' => "Fee in cents", 'validate' => '1',),
+		'currency' => array('type' => 'varchar(4)', 'label' => 'Currency', 'enabled' => '1', 'position' => 50, 'notnull' => 0, 'visible' => -1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "Currency"),
+		'description' => array('type' => 'varchar(64)', 'label' => 'Description', 'enabled' => '1', 'position' => 60, 'notnull' => 0, 'visible' => 1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "The payment description"),
+		'order_id' => array('type' => 'varchar(36)', 'label' => 'StancerOrderID', 'enabled' => '1', 'position' => 70, 'notnull' => 0, 'visible' => -1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "Your reference id"),
+		'unique_id' => array('type' => 'varchar(36)', 'label' => 'StancerUniqueID', 'enabled' => '1', 'position' => 80, 'notnull' => 0, 'visible' => 1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "Your unicity key"),
+		'grouped_invoice_ids' => array('type' => 'text', 'label' => 'StancerGroupedInvoiceIds', 'enabled' => '1', 'position' => 81, 'notnull' => 0, 'visible' => -1, 'validate' => '1', 'comment' => "Comma-separated list of Dolibarr invoice ids when this Stancer payment groups several same-day invoices for the same customer"),
+		'partial_payment' => array('type' => 'integer', 'label' => 'StancerPartialPayment', 'enabled' => '1', 'position' => 82, 'notnull' => 0, 'visible' => -1, 'default' => '0', 'validate' => '1', 'comment' => "1 when this payment only covers the deposit percentage of the source order or proposal"),
+		'method' => array('type' => 'varchar(4)', 'label' => 'Method', 'enabled' => '1', 'position' => 90, 'notnull' => 0, 'visible' => 1, 'arrayofkeyval' => array('' => '', 'card' => 'CB', 'sepa' => 'SEPA'), 'validate' => '1', 'comment' => "The payment method used to pay"),
+		'card' => array('type' => 'varchar(30)', 'label' => 'StancerCBCard', 'enabled' => '1', 'position' => 100, 'notnull' => 0, 'visible' => 1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "If present, will perform a credit card payment"),
+		'sepa' => array('type' => 'varchar(30)', 'label' => 'SEPA', 'enabled' => '1', 'position' => 110, 'notnull' => 0, 'visible' => 1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "If present, will perform a SEPA payment"),
+		'customer' => array('type' => 'varchar(30)', 'label' => 'StancerCustomer', 'enabled' => '1', 'position' => 120, 'notnull' => 0, 'visible' => 1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "If present, will link payment to customer"),
+		'refunds' => array('type' => 'text', 'label' => 'refunds', 'enabled' => '1', 'position' => 130, 'notnull' => 0, 'visible' => -1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "Array of refund object"),
+		'response' => array('type' => 'varchar(4)', 'label' => 'response', 'enabled' => '1', 'position' => 150, 'notnull' => 0, 'visible' => -1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "The response of the bank processing"),
+		'capture' => array('type' => 'boolean', 'label' => 'capture', 'enabled' => '1', 'position' => 160, 'notnull' => 0, 'visible' => -1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "Capture immediately the payment"),
+		'created' => array('type' => 'datetime', 'label' => 'created', 'enabled' => '1', 'position' => 170, 'notnull' => 0, 'visible' => -1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "The Unix timestamp representing creation date of the object in local time"),
+		'date_bank' => array('type' => 'timestamp', 'label' => 'date_bank', 'enabled' => '1', 'position' => 180, 'notnull' => 0, 'visible' => -1, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "Timestamp of the delivery date of the funds traded by the bank"),
+		'live_mode' => array('type' => 'boolean', 'label' => 'live_mode', 'enabled' => '1', 'position' => 190, 'notnull' => 0, 'visible' => 3, 'showoncombobox' => '1', 'validate' => '1', 'comment' => "Test or Live mode"),
+		'fk_soc' => array('type' => 'integer:VIEW ON CONSTRUCT FOR DOL VERSION HANDLE'),
+		'date_creation' => array('type' => 'datetime', 'label' => 'DateCreation', 'enabled' => '1', 'position' => 500, 'notnull' => 1, 'visible' => 1,),
+		'tms' => array('type' => 'timestamp', 'label' => 'DateModification', 'enabled' => '1', 'position' => 501, 'notnull' => 0, 'visible' => -2,),
+		'fk_user_creat' => array('type' => 'integer:User:user/class/user.class.php', 'label' => 'UserAuthor', 'picto' => 'user', 'enabled' => '1', 'position' => 510, 'notnull' => 0, 'visible' => -2, 'foreignkey' => 'user.rowid', 'csslist' => 'tdoverflowmax150',),
+		'fk_user_modif' => array('type' => 'integer:User:user/class/user.class.php', 'label' => 'UserModif', 'picto' => 'user', 'enabled' => '1', 'position' => 511, 'notnull' => 0, 'visible' => -2, 'csslist' => 'tdoverflowmax150',),
+		'status' => array('type' => 'integer', 'label' => 'Status', 'enabled' => '1', 'position' => 2000, 'notnull' => 1, 'visible' => 1, 'index' => 1, 'arrayofkeyval' => array('0' => 'draft', '1' => 'authorized', '2' => 'captured', '3' => 'capture_sent', '4' => 'disputed', '5' => 'expired', '6' => 'failed', '7' => 'refused', '8' => 'to_capture'), 'validate' => '1',),
+		'entity' => array('type' => 'integer', 'label' => 'Entity', 'enabled' => '1', 'position' => 3000, 'notnull' => 1, 'visible' => 0,)
 	);
 	public $rowid;
 	public $stancer_id;
@@ -387,9 +387,9 @@ class Stancer_payments extends CommonObject
 		$this->db = $db;
 
 		if (floatval(DOL_VERSION) > 16.0) {
-			$this->fields['fk_soc'] = array('type'=>'integer:Societe:societe/class/societe.class.php:1:((status:=:1) AND (entity:IN:__SHARED_ENTITIES__))', 'label'=>'ThirdParty', 'picto'=>'company', 'enabled'=>'$conf->societe->enabled', 'position'=>50, 'notnull'=>-1, 'visible'=>1, 'index'=>1, 'css'=>'maxwidth500 widthcentpercentminusxx', 'csslist'=>'tdoverflowmax150', 'help'=>"OrganizationEventLinkToThirdParty", 'validate'=>'1',);
+			$this->fields['fk_soc'] = array('type' => 'integer:Societe:societe/class/societe.class.php:1:((status:=:1) AND (entity:IN:__SHARED_ENTITIES__))', 'label' => 'ThirdParty', 'picto' => 'company', 'enabled' => '$conf->societe->enabled', 'position' => 50, 'notnull' => -1, 'visible' => 1, 'index' => 1, 'css' => 'maxwidth500 widthcentpercentminusxx', 'csslist' => 'tdoverflowmax150', 'help' => "OrganizationEventLinkToThirdParty", 'validate' => '1',);
 		} else {
-			$this->fields['fk_soc'] = array('type'=>'integer:Societe:societe/class/societe.class.php:1:status=1 AND entity IN (__SHARED_ENTITIES__)', 'label'=>'ThirdParty', 'picto'=>'company', 'enabled'=>'$conf->societe->enabled', 'position'=>50, 'notnull'=>-1, 'visible'=>1, 'index'=>1, 'css'=>'maxwidth500 widthcentpercentminusxx', 'csslist'=>'tdoverflowmax150', 'help'=>"OrganizationEventLinkToThirdParty", 'validate'=>'1',);
+			$this->fields['fk_soc'] = array('type' => 'integer:Societe:societe/class/societe.class.php:1:status=1 AND entity IN (__SHARED_ENTITIES__)', 'label' => 'ThirdParty', 'picto' => 'company', 'enabled' => '$conf->societe->enabled', 'position' => 50, 'notnull' => -1, 'visible' => 1, 'index' => 1, 'css' => 'maxwidth500 widthcentpercentminusxx', 'csslist' => 'tdoverflowmax150', 'help' => "OrganizationEventLinkToThirdParty", 'validate' => '1',);
 		}
 
 
@@ -646,16 +646,17 @@ class Stancer_payments extends CommonObject
 		$sqlwhere = array();
 		if (count($filter) > 0) {
 			foreach ($filter as $key => $value) {
+				$sqlkey = $this->db->sanitize($key);
 				if ($key == 't.rowid') {
-					$sqlwhere[] = $key." = ".((int) $value);
+					$sqlwhere[] = $sqlkey." = ".((int) $value);
 				} elseif ($key == 'customsql') {
 					$sqlwhere[] = $value;
 				} elseif (isset($this->fields[$key]) && isset($this->fields[$key]['type']) && in_array($this->fields[$key]['type'], array('date', 'datetime', 'timestamp'))) {
-					$sqlwhere[] = $key." = '".$this->db->idate($value)."'";
+					$sqlwhere[] = $sqlkey." = '".$this->db->idate($value)."'";
 				} elseif (strpos($value, '%') === false) {
-					$sqlwhere[] = $key." IN (".$this->db->sanitize($this->db->escape($value)).")";
+					$sqlwhere[] = $sqlkey." IN (".$this->db->sanitize($this->db->escape($value)).")";
 				} else {
-					$sqlwhere[] = $key." LIKE '%".$this->db->escape($value)."%'";
+					$sqlwhere[] = $sqlkey." LIKE '%".$this->db->escape($value)."%'";
 				}
 			}
 		}
@@ -1010,7 +1011,7 @@ class Stancer_payments extends CommonObject
 
 		global $action, $hookmanager;
 		$hookmanager->initHooks(array($this->element.'dao'));
-		$parameters = array('id'=>$this->id, 'getnomurl' => &$result);
+		$parameters = array('id' => $this->id, 'getnomurl' => &$result);
 		$reshook = $hookmanager->executeHooks('getNomUrl', $parameters, $this, $action); // Note that $action and $object may have been modified by some hooks
 		if ($reshook > 0) {
 			$result = $hookmanager->resPrint;
@@ -1089,7 +1090,7 @@ class Stancer_payments extends CommonObject
 		return $this->LibStatut($this->status, $mode);
 	}
 
-    // phpcs:disable PEAR.NamingConventions.ValidFunctionName.ScopeNotCamelCaps
+	// phpcs:disable PEAR.NamingConventions.ValidFunctionName.ScopeNotCamelCaps
 	/**
 	 *  Return the status
 	 *
@@ -1099,7 +1100,7 @@ class Stancer_payments extends CommonObject
 	 */
 	public function LibStatut($status, $mode = 0)
 	{
-        // phpcs:enable
+		// phpcs:enable
 		if (empty($this->labelStatus) || empty($this->labelStatusShort)) {
 			global $langs;
 			$langs->load("stancer@stancer");
@@ -1218,7 +1219,7 @@ class Stancer_payments extends CommonObject
 		$this->lines = array();
 
 		$objectline = new Stancer_paymentsLine($this->db);
-		$result = $objectline->fetchAll('ASC', 'position', 0, 0, array('customsql'=>'fk_stancer_payments = '.((int) $this->id)));
+		$result = $objectline->fetchAll('ASC', 'position', 0, 0, array('customsql' => 'fk_stancer_payments = '.((int) $this->id)));
 
 		if (is_numeric($result)) {
 			$this->error = $objectline->error;
