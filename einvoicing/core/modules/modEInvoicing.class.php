@@ -277,7 +277,7 @@ class modEInvoicing extends DolibarrModules
 		/* BEGIN MODULEBUILDER DICTIONARIES */
 		$this->dictionaries = array(
 			'langs' => 'einvoicing@einvoicing',
-			'tabname' => array(MAIN_DB_PREFIX.'c_einvoicing_untdid4451',),
+			'tabname' => array('c_einvoicing_untdid4451',),
 			'tablib' => array('EInvoicingUntdidDictionary',),
 			'tabsql' => array('SELECT f.rowid as rowid, f.code, f.label, f.active FROM '.MAIN_DB_PREFIX.'c_einvoicing_untdid4451 as f'),
 			'tabsqlsort' => array('code ASC',),
