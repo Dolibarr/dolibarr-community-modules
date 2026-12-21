@@ -1047,7 +1047,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					if ($res['res'] < 0) {
 						// also queue flows carrying 'manualaction' => 1 (e.g. a reason returned by a hook),
 						// not only the official postponeflow ones, so a blocked flow does not stall the whole batch.
-					if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && (!empty($res['postponeflow']) || !empty($res['manualaction']))) {
+						if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && (!empty($res['postponeflow']) || !empty($res['manualaction']))) {
 							// This flow could not be read, but nothing was stored for it: it stays pending and
 							// the next synchronization will try it again, so no invoice is lost. Report it with
 							// the action to do and carry on, instead of stalling this batch - and every flow
