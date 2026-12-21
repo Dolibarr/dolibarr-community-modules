@@ -1494,7 +1494,7 @@ trait CommonProtocol
 		// array('res' => <product id>, 'message' => ..., 'matchtype' => 'external') to short-circuit
 		// the official search. Return 0: official search unchanged.
 		if (!is_object($hookmanager)) {
-			require_once DOL_DOCUMENT_ROOT.'/core/class/hookmanager.class.php';
+			require_once DOL_DOCUMENT_ROOT.'/core/class/hookmanager.class.php'; // @phpstan-ignore requireOnce.fileNotFound (PHPStan takes DOL_DOCUMENT_ROOT from install/inc.php of the core, where it is '..')
 			$hookmanager = new HookManager($db);
 		}
 		$hookmanager->initHooks(array('einvoicingimport'));
