@@ -1332,7 +1332,7 @@ trait CommonProtocol
 			// einvoicingManualActions: let an external module add or replace action buttons
 			// for this blocked flow. Modifications are made in $allactiondata passed by reference.
 			$allactiondata = array();
-			$parameters = array('actioncode' => 'THIRDPARTY_NOT_FOUND', 'sellerInfo' => $sellerInfo, 'flowId' => '', 'allactiondata' => &$allactiondata);
+			$parameters = array('actioncode' => 'THIRDPARTY_NOT_FOUND', 'sellerInfo' => $sellerInfo, 'flowId' => $flowId, 'allactiondata' => &$allactiondata);
 			$hookmanager->executeHooks('einvoicingManualActions', $parameters, $this, $action);
 
 			return array(
@@ -1494,7 +1494,7 @@ trait CommonProtocol
 		// array('res' => <product id>, 'message' => ..., 'matchtype' => 'external') to short-circuit
 		// the official search. Return 0: official search unchanged.
 		if (!is_object($hookmanager)) {
-			include_once DOL_DOCUMENT_ROOT.'/core/class/hookmanager.class.php';
+			require_once DOL_DOCUMENT_ROOT.'/core/class/hookmanager.class.php';
 			$hookmanager = new HookManager($db);
 		}
 		$hookmanager->initHooks(array('einvoicingimport'));
@@ -1995,7 +1995,7 @@ trait CommonProtocol
 			// einvoicingManualActions: let an external module add or replace action buttons
 			// for this blocked flow (e.g. lines without a vendor reference). Modifications are made
 			// in $allactiondata passed by reference.
-			$parameters = array('actioncode' => 'PRODUCT_NOT_FOUND', 'lineData' => $lineData ?? array(), 'flowId' => '', 'allactiondata' => &$allactiondata);
+			$parameters = array('actioncode' => 'PRODUCT_NOT_FOUND', 'lineData' => $lineData ?? array(), 'flowId' => $flowId, 'allactiondata' => &$allactiondata);
 			$hookmanager->executeHooks('einvoicingManualActions', $parameters, $this, $action);
 
 			return array(

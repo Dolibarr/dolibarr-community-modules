@@ -132,6 +132,10 @@ if (!$permissiontoread) {
 	accessforbidden();
 }
 
+// The hooks of this page (einvoicingBeforeSupplierPriceUpdate on save, einvoicingFindProduct on
+// display through findProductFromEinvoiceLine()) register on the einvoicingimport context.
+$hookmanager->initHooks(array('einvoicingimport'));
+
 
 /*
  * Load the lines of the flow

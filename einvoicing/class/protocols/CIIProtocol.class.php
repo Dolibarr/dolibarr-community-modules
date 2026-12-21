@@ -1245,7 +1245,7 @@ class CIIProtocol extends AbstractProtocol
 		// Initialize the hook manager with the import context (hooks H1-H6). The import also runs as a
 		// scheduled task where no page has initialized hooks, so this must happen here, in the protocol.
 		if (!is_object($hookmanager)) {
-			include_once DOL_DOCUMENT_ROOT.'/core/class/hookmanager.class.php';
+			require_once DOL_DOCUMENT_ROOT.'/core/class/hookmanager.class.php';
 			$hookmanager = new HookManager($db);
 		}
 		$hookmanager->initHooks(array('einvoicingimport'));
