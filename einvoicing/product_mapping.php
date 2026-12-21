@@ -1,5 +1,6 @@
 <?php
-/* Copyright (C) 2026		Pierre Grasswill				<da.grumpf@gmail.com>
+/* Copyright (C) 2026       Pierre Grasswill            <da.grumpf@gmail.com>
+ * Copyright (C) 2026       Alexandre Spangaro          <alexandre@inovea-conseil.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -225,6 +226,27 @@ if ($action == 'savemapping' && $permissiontoadd && !empty($parsedLines) && $soc
 			}
 
 			$reffourn = trim((string) ($parsedLine['prodsellerid'] ?? ''));
+
+			// einvoicingBeforeSupplierPriceUpdate (context = mapping): let an external module store
+			// the correspondence itself and skip update_buyprice(). The hook is called before the continue
+			// below so it can also handle a line without a vendor reference (mapping by label, banks, DPD...).
+			// For mapping, a positive return counts the line as recorded, because the module stored it itself.
+			$parameters = array(
+				'productId' => $idprod,
+				'socId' => (int) $socid,
+				'refFourn' => $reffourn,
+				'unitPrice' => einvoicingLineUnitPrice($protocol, $parsedLine),
+				'tvaTx' => (float) ($parsedLine['rateApplicablePercent'] ?? 0),
+				'qty' => (float) ($parsedLine['billedquantity'] ?? 1),
+				'context' => 'mapping',
+				'lineData' => $parsedLine,
+			);
+			$reshook = $hookmanager->executeHooks('einvoicingBeforeSupplierPriceUpdate', $parameters, $this, $action);
+			if ($reshook > 0) {
+				$nbdone++;
+				continue;
+			}
+
 			if ($reffourn === '') {
 				// Without a vendor reference we have nothing to store the mapping on
 				continue;

@@ -1,7 +1,8 @@
 <?php
 /* Copyright (C) 2026       solauv
- * Copyright (C) 2026		MDW	<mdeweerd@users.noreply.github.com>
- * Copyright (C) 2026		Jose Martinez			<jose.martinez@pichinov.com>
+ * Copyright (C) 2026       MDW                         <mdeweerd@users.noreply.github.com>
+ * Copyright (C) 2026       Jose Martinez               <jose.martinez@pichinov.com>
+ * Copyright (C) 2026       Alexandre Spangaro          <alexandre@inovea-conseil.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -1344,8 +1345,46 @@ class SupplierInvoiceHelper
 			// Tolerant fallback, opt-in and deliberately narrow. Everything that widens the match is
 			// enclosed in this branch on purpose: no code path reaches it while the option is off.
 			$refNoSpaces = self::normalizeRef($ref);
-			if (dol_strlen($refNoSpaces) < getDolGlobalInt('EINVOICING_TOLERANT_SUPPLIER_REF_MIN_LENGTH', 8) || ctype_digit($refNoSpaces)) {
-				// A short or purely numeric reference is a substring of far too many others, do not even try
+			if (dol_strlen($refNoSpaces) < getDolGlobalInt('EINVOICING_TOLERANT_SUPPLIER_REF_MIN_LENGTH', 8)) {
+				// A short reference is a substring of far too many others, do not even try
+				return 0;
+			}
+
+			if (ctype_digit($refNoSpaces)) {
+				// Purely numeric reference: the tolerant LIKE match is too risky (a substring of far too
+				// many others), but a comparison without leading zeros is safe and exact
+				// (RS 0489217389 ≡ 489217389).
+				$refNoZeros = ltrim($refNoSpaces, '0');
+				if ($refNoZeros === '') {
+					$refNoZeros = '0';
+				}
+				$sql = "SELECT rowid, total_ttc FROM " . $db->prefix() . "facture_fourn";
+				$sql .= " WHERE REPLACE(ref_supplier, ' ', '') = '" . $db->escape($refNoZeros) . "'";
+				$sql .= " OR REPLACE(ref_supplier, ' ', '') = '" . $db->escape($refNoSpaces) . "'";
+				$sql .= " AND fk_soc = " . ((int) $socId);
+				if ($excludeId > 0) {
+					$sql .= " AND rowid <> " . ((int) $excludeId);
+				}
+				$listofentityids = getEntity('facture_fourn');
+				if (getDolGlobalString('EINVOICING_ALLOW_MULTICOMPANY_INVOICE_MOVE')) {
+					$listofentityids .= ',' . getDolGlobalString('EINVOICING_ALLOW_MULTICOMPANY_INVOICE_MOVE');
+				}
+				$sql .= " AND entity IN (" . $db->sanitize($listofentityids) . ")";
+				$sql .= " LIMIT 1";
+				$resql = $db->query($sql);
+				if (!$resql) {
+					dol_syslog(__METHOD__ . ' ' . $db->lasterror(), LOG_ERR);
+					return -1;
+				}
+				$obj = $db->fetch_object($resql);
+				$db->free($resql);
+				if ($obj) {
+					if ($total_ttc && !self::amountMatchesInvoice((float) $obj->total_ttc, $total_ttc, $tolerance)) {
+						dol_syslog(__METHOD__ . ' found a supplier invoice matching the ref "' . $ref . '" for socid ' . ((int) $socId) . ' but not with the expected amount ' . $total_ttc, LOG_WARNING);
+						return -3;
+					}
+					return (int) $obj->rowid;
+				}
 				return 0;
 			}
 

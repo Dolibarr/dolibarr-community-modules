@@ -1,8 +1,9 @@
 <?php
-/* Copyright (C) 2025-2026       Laurent Destailleur         <eldy@users.sourceforge.net>
- * Copyright (C) 2026		Jose Martinez				<jose.martinez@pichinov.com>
- * Copyright (C) 2025-2026       Mohamed DAOUD               <mdaoud@dolicloud.com>
- * Copyright (C) 2026		MDW							<mdeweerd@users.noreply.github.com>
+/* Copyright (C) 2025-2026  Laurent Destailleur         <eldy@users.sourceforge.net>
+ * Copyright (C) 2026       Jose Martinez               <jose.martinez@pichinov.com>
+ * Copyright (C) 2025-2026  Mohamed DAOUD               <mdaoud@dolicloud.com>
+ * Copyright (C) 2026       MDW                         <mdeweerd@users.noreply.github.com>
+ * Copyright (C) 2026       Alexandre Spangaro          <alexandre@inovea-conseil.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -318,8 +319,19 @@ trait CommonProtocol
 	{
 		$ref = dol_string_unaccent((string) $ref);
 		$ref = preg_replace('/[^A-Za-z0-9]/', '', $ref);
+		$ref = strtoupper((string) $ref);
 
-		return strtoupper((string) $ref);
+		// Strip leading zeros so that RS 0000000000002848180 ≡ 284-8180. The canonical form is a
+		// comparison key only, never stored or displayed. Keep "0" itself: a reference that is only
+		// zeros must not become empty.
+		if ($ref !== '' && $ref !== '0') {
+			$ref = ltrim($ref, '0');
+			if ($ref === '') {
+				$ref = '0';
+			}
+		}
+
+		return $ref;
 	}
 
 	/**
@@ -778,7 +790,7 @@ trait CommonProtocol
 		 * A received document is attached by structured legal identifier only: name, alias, ref_ext and
 		 * email are descriptive fields several companies can carry (issue #739).
 		 */
-		global $db, $langs, $user, $conf;
+		global $db, $langs, $user, $conf, $hookmanager;
 		require_once DOL_DOCUMENT_ROOT . '/societe/class/societe.class.php';
 		require_once DOL_DOCUMENT_ROOT . '/core/lib/company.lib.php'; // needed for getCountry() when running in cron context
 
@@ -1317,13 +1329,20 @@ trait CommonProtocol
 			$action .= $langs->trans('SearchAmongSuppliers');
 			$action .= '</a>';
 
+			// einvoicingManualActions: let an external module add or replace action buttons
+			// for this blocked flow. Modifications are made in $allactiondata passed by reference.
+			$allactiondata = array();
+			$parameters = array('actioncode' => 'THIRDPARTY_NOT_FOUND', 'sellerInfo' => $sellerInfo, 'flowId' => '', 'allactiondata' => &$allactiondata);
+			$hookmanager->executeHooks('einvoicingManualActions', $parameters, $this, $action);
+
 			return array(
 				'res' => -1,
 				'message' => $message,
 				'actioncode' => 'THIRDPARTY_NOT_FOUND',
 				'actionurl' => $createUrl,
 				'action' => $action,
-				'actiondata' => $actiondata
+				'actiondata' => $actiondata,
+				'allactiondata' => $allactiondata
 			);
 		}
 	}
@@ -1467,7 +1486,23 @@ trait CommonProtocol
 	 */
 	public function findProductFromEinvoiceLine($lineData)
 	{
-		global $db;
+		global $db, $hookmanager, $action;
+
+		// einvoicingFindProduct: let an external module recognize a line from its own mapping
+		// table (alias of reference, normalized label, « starts with » or pattern rules). This avoids
+		// going through the creation of a purchase price. Return 1 with resArray =
+		// array('res' => <product id>, 'message' => ..., 'matchtype' => 'external') to short-circuit
+		// the official search. Return 0: official search unchanged.
+		if (!is_object($hookmanager)) {
+			include_once DOL_DOCUMENT_ROOT.'/core/class/hookmanager.class.php';
+			$hookmanager = new HookManager($db);
+		}
+		$hookmanager->initHooks(array('einvoicingimport'));
+		$parameters = array('lineData' => $lineData);
+		$reshook = $hookmanager->executeHooks('einvoicingFindProduct', $parameters, $this, $action);
+		if ($reshook > 0 && !empty($hookmanager->resArray['res'])) {
+			return $hookmanager->resArray;
+		}
 
 		$einvoicing = new EInvoicing($db);
 
@@ -1742,7 +1777,7 @@ trait CommonProtocol
 		 *    - Or, if auto creation is disabled, suggest a manual action (create the product or map it
 		 *      to an existing one with einvoicing/product_mapping.php)
 		 */
-		global $db, $user, $langs;
+		global $db, $user, $langs, $hookmanager;
 
 		$einvoicing = new EInvoicing($db);
 
@@ -1956,6 +1991,12 @@ trait CommonProtocol
 				$allactiondata['setdefaultproduct'] = array('label' => $langs->trans("SetDefaultProductForThirdparty"), 'url' => $thirdpartyUrl, 'actiondata' => array('socid' => ((int) $vendorId)));
 			}
 
+
+			// einvoicingManualActions: let an external module add or replace action buttons
+			// for this blocked flow (e.g. lines without a vendor reference). Modifications are made
+			// in $allactiondata passed by reference.
+			$parameters = array('actioncode' => 'PRODUCT_NOT_FOUND', 'lineData' => $lineData ?? array(), 'flowId' => '', 'allactiondata' => &$allactiondata);
+			$hookmanager->executeHooks('einvoicingManualActions', $parameters, $this, $action);
 
 			return array(
 				'res' => -1,

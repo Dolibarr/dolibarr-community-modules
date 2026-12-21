@@ -1,8 +1,9 @@
 <?php
 /* Copyright (C) 2025       Laurent Destailleur         <eldy@users.sourceforge.net>
- * Copyright (C) 2026		Jose Martinez				<jose.martinez@pichinov.com>
+ * Copyright (C) 2026       Jose Martinez               <jose.martinez@pichinov.com>
  * Copyright (C) 2025       Mohamed DAOUD               <mdaoud@dolicloud.com>
  * Copyright (C) 2026       Frédéric France             <frederic.france@free.fr>
+ * Copyright (C) 2026       Alexandre Spangaro          <alexandre@inovea-conseil.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -1044,7 +1045,9 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 
 					// If res < 0, rollback
 					if ($res['res'] < 0) {
-						if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && !empty($res['postponeflow'])) {
+						// also queue flows carrying 'manualaction' => 1 (e.g. a reason returned by a hook),
+						// not only the official postponeflow ones, so a blocked flow does not stall the whole batch.
+					if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && (!empty($res['postponeflow']) || !empty($res['manualaction']))) {
 							// This flow could not be read, but nothing was stored for it: it stays pending and
 							// the next synchronization will try it again, so no invoice is lost. Report it with
 							// the action to do and carry on, instead of stalling this batch - and every flow

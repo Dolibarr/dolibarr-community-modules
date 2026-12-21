@@ -1,8 +1,9 @@
 <?php
 /* Copyright (C) 2026       Laurent Destailleur         <eldy@users.sourceforge.net>
  * Copyright (C) 2026       Mohamed DAOUD               <mdaoud@dolicloud.com>
- * Copyright (C) 2026		MDW							<mdeweerd@users.noreply.github.com>
- * Copyright (C) 2026		Jose Martinez				<jose.martinez@pichinov.com>
+ * Copyright (C) 2026       MDW                         <mdeweerd@users.noreply.github.com>
+ * Copyright (C) 2026       Jose Martinez               <jose.martinez@pichinov.com>
+ * Copyright (C) 2026       Alexandre Spangaro          <alexandre@inovea-conseil.com>
  *
  *
  * This program is free software: you can redistribute it and/or modify
@@ -1239,7 +1240,15 @@ class CIIProtocol extends AbstractProtocol
 	 */
 	protected function doCreateSupplierInvoiceFromSource($file, $readableViewFile, $flowId, $tempFile, $tempFileReadableView, $otherFormats = array())
 	{
-		global $db, $user, $langs;
+		global $db, $user, $langs, $hookmanager, $action;
+
+		// Initialize the hook manager with the import context (hooks H1-H6). The import also runs as a
+		// scheduled task where no page has initialized hooks, so this must happen here, in the protocol.
+		if (!is_object($hookmanager)) {
+			include_once DOL_DOCUMENT_ROOT.'/core/class/hookmanager.class.php';
+			$hookmanager = new HookManager($db);
+		}
+		$hookmanager->initHooks(array('einvoicingimport'));
 
 		$einvoicing = new EInvoicing($db);
 		$return_messages = array();
@@ -1332,6 +1341,15 @@ class CIIProtocol extends AbstractProtocol
 		// already-imported avoir - a false SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT conflict.
 		$dolibarrType = (int) $this->getDolibarrInvoiceType($parsedHeader['documenttypecode'] ?? null);
 		$signedAnnouncedTtc = SupplierInvoiceHelper::documentSignOfType($dolibarrType, $announcedTotalTtc) * $announcedTotalTtc;
+
+		// This hook allows you to search for duplicates among other third parties with the same SIREN or VAT number and based on the standardized reference.
+		$parameters = array('parsedHeader' => $parsedHeader, 'parsedLines' => $parsedLines, 'socId' => (int) $socId,
+			'flowId' => $flowId, 'announcedTotalTtc' => $announcedTotalTtc, 'rebuildId' => $rebuildId);
+		$reshook = $hookmanager->executeHooks('einvoicingBeforeCreateSupplierInvoice', $parameters, $this, $action);
+		if ($reshook > 0 && !empty($hookmanager->resArray['res'])) {
+			return $hookmanager->resArray;
+		}
+
 		// The tolerance is BT-114: the same document imported before the rounding line existed totals a
 		// rounding amount more, and it is the invoice this is looking for (issue #994).
 		$supplierInvoiceId = SupplierInvoiceHelper::findIdByRef(
@@ -1708,6 +1726,22 @@ class CIIProtocol extends AbstractProtocol
 			if (!empty($supplierPriceEntries)) {
 				require_once DOL_DOCUMENT_ROOT . '/fourn/class/fournisseur.product.class.php';
 				foreach ($supplierPriceEntries as $entry) {
+					// einvoicingBeforeSupplierPriceUpdate: let an external module prevent the automatic
+					// creation of a supplier price (e.g. when the ref was already matched canonically,
+					// or when the module stores the correspondence itself). Return 1 to skip update_buyprice().
+					$parameters = array(
+						'productId' => $entry['productId'],
+						'socId' => (int) $socId,
+						'refFourn' => $entry['refFourn'],
+						'unitPrice' => $entry['unitPrice'],
+						'tvaTx' => $entry['tvaTx'],
+						'context' => 'import',
+					);
+					$reshook = $hookmanager->executeHooks('einvoicingBeforeSupplierPriceUpdate', $parameters, $this, $action);
+					if ($reshook > 0) {
+						dol_syslog(__METHOD__ . ' Supplier price update skipped by hook for product id=' . $entry['productId'], LOG_DEBUG);
+						continue;
+					}
 					$productFourn = new ProductFournisseur($db);
 					$productFourn->id = $entry['productId'];
 					$result = $productFourn->update_buyprice(
@@ -1735,6 +1769,24 @@ class CIIProtocol extends AbstractProtocol
 
 			// Add entry in einvoicing_extlinks table to mark that this supplier invoice is imported from PDP
 			$einvoicing->insertOrUpdateExtLink($supplierInvoiceId, $supplierInvoice->element, $flowId);
+
+			// einvoicingAfterCreateSupplierInvoice: let an external module attach comfort links
+			// (candidate purchase orders, project from the order, objects cited in labels). A negative
+			// return must NOT cancel the import: these are convenience links, not blocking ones.
+			$parameters = array(
+				'supplierInvoiceId' => $supplierInvoiceId,
+				'parsedHeader' => $parsedHeader,
+				'parsedLines' => $parsedLines,
+				'socId' => (int) $socId,
+				'flowId' => $flowId,
+			);
+			$reshook = $hookmanager->executeHooks('einvoicingAfterCreateSupplierInvoice', $parameters, $this, $action);
+			if ($reshook < 0) {
+				dol_syslog(__METHOD__ . ' Hook einvoicingAfterCreateSupplierInvoice returned error (non-blocking): ' . $hookmanager->error, LOG_WARNING);
+			}
+			if (!empty($hookmanager->resArray['messages']) && is_array($hookmanager->resArray['messages'])) {
+				$return_messages = array_merge($return_messages, $hookmanager->resArray['messages']);
+			}
 
 			dol_syslog(__METHOD__ . ' New supplier invoice created or updated (ID: ' . $supplierInvoiceId . ')');
 
