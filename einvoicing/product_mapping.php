@@ -241,7 +241,7 @@ if ($action == 'savemapping' && $permissiontoadd && !empty($parsedLines) && $soc
 				'context' => 'mapping',
 				'lineData' => $parsedLine,
 			);
-			$reshook = $hookmanager->executeHooks('einvoicingBeforeSupplierPriceUpdate', $parameters, $this, $action);
+			$reshook = $hookmanager->executeHooks('einvoicingBeforeSupplierPriceUpdate', $parameters, $supplier, $action);
 			if ($reshook > 0) {
 				$nbdone++;
 				continue;
