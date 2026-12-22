@@ -829,8 +829,9 @@ abstract class AbstractPDPProvider
 	}
 
 	/**
-	 * Name of the lock that serializes the synchronizations of flows of the current entity. MySQL lock
-	 * names are shared by the whole server, so the database name is part of it.
+	 * Name of the lock that serializes the synchronizations of flows of the current entity, or of the
+	 * master entity whose flows a slave lists and reimports. MySQL lock names are shared by the whole
+	 * server, so the database name is part of it.
 	 *
 	 * @return	string
 	 */
@@ -838,7 +839,12 @@ abstract class AbstractPDPProvider
 	{
 		global $conf;
 
-		return 'einvoicing_sync_'.md5((string) $this->db->database_name).'_'.((int) $conf->entity);
+		$entity = getDolGlobalInt("EINVOICING_MULTICOMPANY_USE_MASTER_SETUP");
+		if (!$entity) {
+			$entity = (int) $conf->entity;
+		}
+
+		return 'einvoicing_sync_'.md5((string) $this->db->database_name).'_'.$entity;
 	}
 
 	/**
@@ -907,7 +913,7 @@ abstract class AbstractPDPProvider
 	 */
 	protected function acquireNamedLock($lockname, $timeout = 10)
 	{
-		global $db;
+		$db = $this->db;
 
 		if ($db->type == 'mysqli') {
 			$resql = $db->query("SELECT GET_LOCK('".$db->escape($lockname)."', ".((int) $timeout).") as acquired");
@@ -924,7 +930,7 @@ abstract class AbstractPDPProvider
 			// pg_advisory_lock() takes a bigint key, not a name: hash the lock name into one. No native
 			// timeout on Postgres advisory locks, so poll the non-blocking pg_try_advisory_lock() instead.
 			$lockkey = (int) crc32($lockname); // Fits an int8/bigint on any PHP build (32-bit CRC).
-			$deadline = time() + $timeout;
+			$deadline = dol_now() + $timeout;
 			$queried = false;
 			while (true) {
 				$resql = $db->query("SELECT pg_try_advisory_lock(".$lockkey.") as acquired");
@@ -935,7 +941,7 @@ abstract class AbstractPDPProvider
 						return true;
 					}
 				}
-				if (time() >= $deadline) {
+				if (dol_now() >= $deadline) {
 					return $queried ? false : null;
 				}
 				usleep(200000);
@@ -953,7 +959,7 @@ abstract class AbstractPDPProvider
 	 */
 	protected function releaseNamedLock($lockname)
 	{
-		global $db;
+		$db = $this->db;
 
 		if ($db->type == 'mysqli') {
 			$db->query("SELECT RELEASE_LOCK('".$db->escape($lockname)."')");

@@ -107,13 +107,8 @@ class AbstractPDPProviderTest extends CommonClassTest
 		}
 
 		$provider = new TestPDPProvider($db);
-		$mine = $db;
-		$db = $other;
-		try {
-			$this->assertTrue($provider->acquireSyncLock(), 'The run in progress takes the lock');
-		} finally {
-			$db = $mine;
-		}
+		$running = new TestPDPProvider($other);
+		$this->assertTrue($running->acquireSyncLock(), 'The run in progress takes the lock');
 		$this->assertFalse($provider->acquireSyncLock(), 'Another request cannot take it');
 
 		$result = $provider->syncFlowsLocked(0, 10);
@@ -121,25 +116,53 @@ class AbstractPDPProviderTest extends CommonClassTest
 		$this->assertSame(1, $result['alreadyrunning'], 'A skipped run says why');
 		$this->assertSame(0, $result['syncedFlows'], 'A skipped run imports nothing');
 
-		$db = $other;
-		try {
-			$provider->releaseSyncLock();
-		} finally {
-			$db = $mine;
-		}
-
+		$running->releaseSyncLock();
 		$result = $provider->syncFlowsLocked(0, 10);
 		$this->assertArrayNotHasKey('alreadyrunning', $result, 'Once the lock is free, the run goes on');
 
 		// GET_LOCK is re-entrant within a connection: check the release from the other one
-		$db = $other;
-		try {
-			$this->assertTrue($provider->acquireSyncLock(), 'syncFlowsLocked() released its lock');
-			$provider->releaseSyncLock();
-		} finally {
-			$db = $mine;
-		}
+		$this->assertTrue($running->acquireSyncLock(), 'syncFlowsLocked() released its lock');
+		$running->releaseSyncLock();
 		$other->close();
+	}
+
+	/**
+	 * A slave entity using the master setup lists and reimports the master's flows: it takes the lock
+	 * of the master entity, not one of its own.
+	 *
+	 * @return	void
+	 */
+	public function testSlaveEntityTakesTheSyncLockOfTheMaster()
+	{
+		global $db, $conf, $dolibarr_main_db_pass;
+
+		if (!in_array($db->type, array('mysqli', 'pgsql'))) {
+			$this->markTestSkipped('No named lock on the '.$db->type.' driver');
+		}
+		$other = getDoliDBInstance($conf->db->type, $conf->db->host, $conf->db->user, $dolibarr_main_db_pass, $conf->db->name, (int) $conf->db->port);
+		if ($other->db === $db->db) {
+			$this->markTestSkipped('This core shares one PostgreSQL link per process');
+		}
+
+		$master = new TestPDPProvider($other);
+		$slave = new TestPDPProvider($db);
+		$savedentity = $conf->entity;
+		$savedmaster = getDolGlobalString('EINVOICING_MULTICOMPANY_USE_MASTER_SETUP');
+		$conf->entity = 1;
+		try {
+			$this->assertTrue($master->acquireSyncLock(), 'The master entity syncs its flows');
+			$conf->entity = 2;
+			unset($conf->global->EINVOICING_MULTICOMPANY_USE_MASTER_SETUP);
+			$this->assertTrue($slave->acquireSyncLock(), 'An entity with its own setup has its own lock');
+			$slave->releaseSyncLock();
+			$conf->global->EINVOICING_MULTICOMPANY_USE_MASTER_SETUP = '1';
+			$this->assertFalse($slave->acquireSyncLock(), 'A slave of entity 1 waits for the sync of entity 1');
+		} finally {
+			$conf->entity = $savedentity;
+			$conf->global->EINVOICING_MULTICOMPANY_USE_MASTER_SETUP = $savedmaster;
+			$master->releaseSyncLock();
+			$other->close();
+		}
 	}
 
 	/**

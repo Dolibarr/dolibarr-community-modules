@@ -198,12 +198,17 @@ if ($action == 'confirm_retry' && $rowid > 0 && $permissiontowrite && $confirm =
 		$provider = $providerManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
 		if (!is_object($provider)) {
 			setEventMessages($langs->trans("NoActivePDPProvider"), null, 'errors');
-		} elseif ($provider->acquireSyncLock() === false) {
+		} elseif (($locked = $provider->acquireSyncLock()) === false) {
 			// The scheduled job or the Synchronize button is importing flows, maybe this one
 			setEventMessages($langs->trans("EInvoiceSyncAlreadyRunning"), null, 'warnings');
 		} else {
-			$syncres = $provider->syncFlow($object->flow_id, null);
-			$provider->releaseSyncLock();
+			try {
+				$syncres = $provider->syncFlow($object->flow_id, null);
+			} finally {
+				if ($locked) {
+					$provider->releaseSyncLock();
+				}
+			}
 			if (is_array($syncres) && isset($syncres['res']) && $syncres['res'] >= 0) {
 				// Keep the link to the supplier invoice booked on the flow's document, as the scheduled sync does.
 				$elementId = $provider->findSupplierInvoiceByFlowId((string) $object->flow_id);
@@ -329,11 +334,16 @@ if ($action == 'confirm_linkthirdparty' && $rowid > 0 && $permissiontowrite) {
 				$provider = $providerManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
 				if (!is_object($provider)) {
 					setEventMessages($langs->trans("ThirdpartyUpdatedButNoProvider", $soc->name), null, 'warnings');
-				} elseif ($provider->acquireSyncLock() === false) {
+				} elseif (($locked = $provider->acquireSyncLock()) === false) {
 					setEventMessages($langs->trans("EInvoiceSyncAlreadyRunning"), null, 'warnings');
 				} else {
-					$syncres = $provider->syncFlow($object->flow_id, null);
-					$provider->releaseSyncLock();
+					try {
+						$syncres = $provider->syncFlow($object->flow_id, null);
+					} finally {
+						if ($locked) {
+							$provider->releaseSyncLock();
+						}
+					}
 					if (is_array($syncres) && isset($syncres['res']) && $syncres['res'] >= 0) {
 						$elementId = $provider->findSupplierInvoiceByFlowId((string) $object->flow_id);
 						$object->resolveByFlowId($object->flow_id, $object->provider, $user, ($elementId > 0 ? 'invoice_supplier' : ''), $elementId);
