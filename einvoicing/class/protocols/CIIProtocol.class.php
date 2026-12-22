@@ -1568,7 +1568,9 @@ class CIIProtocol extends AbstractProtocol
 
 			// Link the invoice to its purchase order (commande fournisseur) when the order reference
 			// (BT-13) matches a single order for the same supplier. Non-blocking. See issue #303.
-			$orderLinkMessage = $this->_linkSupplierInvoiceToPurchaseOrder($supplierInvoice, $socId, $parsedHeader['orderReference'] ?? '');
+			// The project the invoice took from its recurring template gives way to the project of its order.
+			$templateProjectId = ($recurringTemplate !== null ? (int) $recurringTemplate->fk_project : 0);
+			$orderLinkMessage = $this->_linkSupplierInvoiceToPurchaseOrder($supplierInvoice, $socId, $parsedHeader['orderReference'] ?? '', $templateProjectId);
 			if ($orderLinkMessage !== '') {
 				$return_messages[] = $orderLinkMessage;
 			}

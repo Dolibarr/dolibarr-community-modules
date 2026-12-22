@@ -45,6 +45,18 @@ require_once DOL_DOCUMENT_ROOT . '/fourn/class/fournisseur.facture.class.php';
 dol_include_once('einvoicing/class/protocols/CIIProtocol.class.php');
 require_once __DIR__ . '/CommonClassTestCompat.inc.php';
 
+// On Dolibarr 18 and 19 the core has no CommonClassTest: the stand-in of the module loads no user.
+if (empty($user->id)) {
+	print "Load permissions for admin user nb 1\n";
+	$user->fetch(1);
+	// User::loadRights() only exists from Dolibarr 19 on, older versions name it getrights()
+	if (method_exists($user, 'loadRights')) {
+		$user->loadRights();
+	} else {
+		$user->getrights();
+	}
+}
+
 /**
  * Class SupplierInvoiceProjectFromOrderTest
  *
@@ -170,11 +182,12 @@ class SupplierInvoiceProjectFromOrderTest extends CommonClassTest
 	/**
 	 * Run the reconciliation of the import with the purchase order.
 	 *
-	 * @param	FactureFournisseur	$invoice	Supplier invoice
-	 * @param	string				$orderRef	BT-13
-	 * @return	string							Message of the reconciliation
+	 * @param	FactureFournisseur	$invoice			Supplier invoice
+	 * @param	string				$orderRef			BT-13
+	 * @param	int					$templateProjectId	Project the invoice took from its recurring template, 0 for none
+	 * @return	string									Message of the reconciliation
 	 */
-	private function link($invoice, $orderRef)
+	private function link($invoice, $orderRef, $templateProjectId = 0)
 	{
 		global $db;
 
@@ -183,7 +196,7 @@ class SupplierInvoiceProjectFromOrderTest extends CommonClassTest
 			$method->setAccessible(true);
 		}
 
-		return (string) $method->invoke(new CIIProtocol($db), $invoice, $this->supplier->id, $orderRef);
+		return (string) $method->invoke(new CIIProtocol($db), $invoice, $this->supplier->id, $orderRef, $templateProjectId);
 	}
 
 	/**
@@ -229,6 +242,30 @@ class SupplierInvoiceProjectFromOrderTest extends CommonClassTest
 
 		$this->link($invoice, $order->ref);
 		$this->assertSame($invoiceProjectId, $this->projectInDatabase($invoice->id), 'the project of the invoice is kept');
+	}
+
+	/**
+	 * The project of the order, the more specific one, replaces the project the invoice took from its
+	 * recurring template. A project chosen on the invoice is still kept.
+	 *
+	 * @return void
+	 */
+	public function testProjectOfTheOrderReplacesTheProjectOfTheTemplate()
+	{
+		$orderProjectId = $this->createProject('Project of the order');
+		$templateProjectId = $this->createProject('Project of the recurring template');
+		$order = $this->createOrder($orderProjectId);
+		$invoice = $this->createInvoice($templateProjectId);
+
+		$this->link($invoice, $order->ref, $templateProjectId);
+		$this->assertSame($orderProjectId, $this->projectInDatabase($invoice->id), 'the project of the order replaces the project of the template');
+
+		$invoiceProjectId = $this->createProject('Project chosen on the invoice');
+		$otherOrder = $this->createOrder($orderProjectId);
+		$otherInvoice = $this->createInvoice($invoiceProjectId);
+
+		$this->link($otherInvoice, $otherOrder->ref, $templateProjectId);
+		$this->assertSame($invoiceProjectId, $this->projectInDatabase($otherInvoice->id), 'a project that does not come from the template is kept');
 	}
 
 	/**
