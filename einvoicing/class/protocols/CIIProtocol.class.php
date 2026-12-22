@@ -829,7 +829,7 @@ class CIIProtocol extends AbstractProtocol
 					/** @phan-suppress-next-line PhanDeprecatedProperty */
 					$supplierInvoice->lines[$i]->desc ? $supplierInvoice->lines[$i]->desc : $supplierInvoice->lines[$i]->description,
 					$supplierInvoice->lines[$i]->subprice,
-					(float) ($supplierInvoice->lines[$i]->tva_tx.($supplierInvoice->lines[$i]->vat_src_code ? ' ('.$supplierInvoice->lines[$i]->vat_src_code.')' : '')),
+					(float) $supplierInvoice->lines[$i]->tva_tx,
 					$supplierInvoice->lines[$i]->localtax1_tx,
 					$supplierInvoice->lines[$i]->localtax2_tx,
 					$supplierInvoice->lines[$i]->qty,
