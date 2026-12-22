@@ -817,7 +817,7 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 			if ((string) $content === '' && !empty($response['curl_error_no'])) {
 				// No answer from the access point (host name not resolved, connection refused...): the curl error
 				// is the only cause, and the call log must show it rather than a bare HTTP code.
-				$returnarray['response'] .= 'Curl error ' . $response['curl_error_no'] . (empty($response['curl_error_msg']) ? '' : ' - ' . $response['curl_error_msg']);
+				$returnarray['response'] .= self::describeCurlError($response);
 			}
 			if (!empty($response['curl_error_no'])) {
 				$returnarray['curl_error_no'] = $response['curl_error_no'];

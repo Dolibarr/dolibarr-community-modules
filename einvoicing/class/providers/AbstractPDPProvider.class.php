@@ -1220,10 +1220,25 @@ abstract class AbstractPDPProvider
 			$description .= ' - ' . $response['errorMessage'];
 		}
 		if (!empty($response['curl_error_no'])) {
-			$description .= ' - Curl error ' . $response['curl_error_no'] . (empty($response['curl_error_msg']) ? '' : ' - ' . $response['curl_error_msg']);
+			$description .= ' - ' . self::describeCurlError($response);
 		}
 
 		return $description;
+	}
+
+	/**
+	 * The curl error of a call, as the call log and describeFailedCall() show it.
+	 *
+	 * @param	array<string,mixed>	$response	Array returned by getURLContent() or by callApi()
+	 * @return	string							For example 'Curl error 1 - Failed to resolve the host name api.example.com', '' without curl error
+	 */
+	public static function describeCurlError($response)
+	{
+		if (empty($response['curl_error_no'])) {
+			return '';
+		}
+
+		return 'Curl error ' . $response['curl_error_no'] . (empty($response['curl_error_msg']) ? '' : ' - ' . $response['curl_error_msg']);
 	}
 
 	/**

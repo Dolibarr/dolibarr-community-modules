@@ -251,5 +251,10 @@ class SuperPDPProviderTest extends CommonClassTest
 		$this->assertSame('HTTP 400', SuperPDPProvider::describeFailedCall(array('status_code' => 400, 'response' => 'Error 400 - ')));
 		$this->assertSame('HTTP 422 - INVALID_DATE - updatedAfter is not a date', SuperPDPProvider::describeFailedCall(array('status_code' => 422, 'errorCode' => 'INVALID_DATE', 'errorMessage' => 'updatedAfter is not a date')));
 		$this->assertSame('HTTP 400 - Curl error 1 - Failed to resolve the host name api.example.com', SuperPDPProvider::describeFailedCall(array('status_code' => 400, 'curl_error_no' => 1, 'curl_error_msg' => 'Failed to resolve the host name api.example.com')));
+
+		// The curl error alone, as the call log of both providers shows it
+		$this->assertSame('', SuperPDPProvider::describeCurlError(array('status_code' => 400)));
+		$this->assertSame('Curl error 7', SuperPDPProvider::describeCurlError(array('curl_error_no' => 7)));
+		$this->assertSame('Curl error 1 - Failed to resolve the host name api.example.com', SuperPDPProvider::describeCurlError(array('curl_error_no' => 1, 'curl_error_msg' => 'Failed to resolve the host name api.example.com')));
 	}
 }
