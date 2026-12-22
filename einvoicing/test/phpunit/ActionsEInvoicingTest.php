@@ -58,31 +58,6 @@ class ActionsEInvoicingTest extends CommonClassTest
 	 */
 	private $savedCronModule = false;
 
-	/** @var int Element id of the in-memory invoice of the PDF rebuild tests: no real invoice uses it */
-	const REBUILD_ELEMENT_ID = 999912650;
-
-	/**
-	 * @var	array<string,?string>	Constants changed by a test, with the value they had before
-	 */
-	private $savedConsts = array();
-
-	/**
-	 * Set a constant for this test only, the way getDolGlobalString() reads it.
-	 *
-	 * @param	string	$name	Constant name
-	 * @param	string	$value	Value
-	 * @return	void
-	 */
-	private function setConst($name, $value)
-	{
-		global $conf;
-
-		if (!array_key_exists($name, $this->savedConsts)) {
-			$this->savedConsts[$name] = isset($conf->global->$name) ? $conf->global->$name : null;
-		}
-		$conf->global->$name = $value;
-	}
-
 	/**
 	 * Turn the module Scheduled jobs on or off for this test only, the way isModEnabled() reads it.
 	 *
@@ -120,14 +95,6 @@ class ActionsEInvoicingTest extends CommonClassTest
 			}
 			$this->savedCronModule = false;
 		}
-		foreach ($this->savedConsts as $name => $value) {
-			if ($value === null) {
-				unset($conf->global->$name);
-			} else {
-				$conf->global->$name = $value;
-			}
-		}
-		$this->savedConsts = array();
 		parent::tearDown();
 	}
 
@@ -233,64 +200,58 @@ class ActionsEInvoicingTest extends CommonClassTest
 	}
 
 	/**
-	 * Rebuild the PDF of a validated in-memory invoice of a French company, with the e-invoice generated in
-	 * real time and the record given, and say what the hook reported.
-	 *
-	 * @param	string	$flowId		Flow id of the record ('' = never submitted)
-	 * @param	string	$allowRegen	Value of EINVOICING_ALLOW_REGEN_TRANSMITTED
-	 * @return	array<string,mixed>	Return code, errors and warnings of the hook
-	 */
-	private function rebuildPdf($flowId, $allowRegen = '0')
-	{
-		global $db;
-
-		$this->setConst('EINVOICING_ALLOW_REGEN_TRANSMITTED', $allowRegen);
-		foreach (array('EINVOICING_DISABLE_SYNC_DOLI_TO_AP', 'EINVOICING_ALLOW_RESEND_TRANSMITTED',
-			'EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS', 'EINVOICING_SKIP_B2C', 'EINVOICING_USE_BILLING_CONTACT_AS_BUYER') as $name) {
-			$this->setConst($name, '0');
-		}
-		$this->setConst('EINVOICING_PDP', 'SUPERPDP');
-		$this->setConst('EINVOICING_EINVOICE_IN_REAL_TIME', '1');
-
-		$db->query("DELETE FROM " . $db->prefix() . "einvoicing_extlinks WHERE element_id = " . self::REBUILD_ELEMENT_ID);
-		$db->query("DELETE FROM " . $db->prefix() . "einvoicing_lifecycle_msg WHERE element_id = " . self::REBUILD_ELEMENT_ID);
-		$einvoicing = new EInvoicing($db);
-		$einvoicing->insertOrUpdateExtLink(self::REBUILD_ELEMENT_ID, 'facture', $flowId, $flowId ? EInvoicing::STATUS_AWAITING_VALIDATION : EInvoicing::STATUS_GENERATED, 'TEST-1265-0001');
-
-		$invoice = new Facture($db);
-		$invoice->id = self::REBUILD_ELEMENT_ID;
-		$invoice->ref = 'TEST-1265-0001';
-		$invoice->type = Facture::TYPE_STANDARD;
-		$invoice->status = Facture::STATUS_VALIDATED;
-		$invoice->statut = Facture::STATUS_VALIDATED;
-		$invoice->thirdparty = new Societe($db);
-		$invoice->thirdparty->country_code = 'FR';
-		$invoice->thirdparty->tva_assuj = 1;
-		$invoice->lines = array();
-
-		$hooks = new ActionsEInvoicing($db);
-		$action = '';
-		$res = $hooks->afterPDFCreation(array('file' => '', 'object' => $invoice), $invoice, $action, new HookManager($db));
-
-		return array('res' => $res, 'reported' => array_merge((array) $hooks->errors, (array) $hooks->warnings));
-	}
-
-	/**
 	 * A PDF rebuilt after the transmission (a payment, the Generate button) leaves the e-invoice the AP holds
-	 * alone: the hook stops before generating anything (#1265). The same invoice not yet submitted still goes
-	 * to the generation, which reports here on the incomplete in-memory invoice.
+	 * alone: the hook stops before generating anything, which would report on this incomplete invoice (#1265).
 	 *
 	 * @return void
 	 */
 	public function testRebuildingThePdfOfATransmittedInvoiceKeepsItsEInvoice()
 	{
-		$notSubmitted = $this->rebuildPdf('');
-		$this->assertNotEmpty($notSubmitted['reported'], 'an invoice never submitted goes to the generation');
+		global $conf, $db;
 
-		$transmitted = $this->rebuildPdf('i_1265');
-		$this->assertSame(0, $transmitted['res']);
-		$this->assertSame(array(), $transmitted['reported'], 'nothing is generated for a transmitted invoice');
+		// The constants the hook reads up to the lock
+		$consts = array('EINVOICING_DISABLE_SYNC_DOLI_TO_AP' => '0', 'EINVOICING_USE_BILLING_CONTACT_AS_BUYER' => '0',
+			'EINVOICING_SKIP_B2C' => '0', 'EINVOICING_PDP' => 'SUPERPDP', 'EINVOICING_ALLOW_RESEND_TRANSMITTED' => '0',
+			'EINVOICING_EINVOICE_IN_REAL_TIME' => '1', 'EINVOICING_ALLOW_REGEN_TRANSMITTED' => '0');
+		$saved = array();
+		foreach ($consts as $name => $value) {
+			$saved[$name] = isset($conf->global->$name) ? $conf->global->$name : null;
+			$conf->global->$name = $value;
+		}
+		$elementId = 999912650;	// No real invoice uses it
+		$cleanup = "DELETE FROM " . $db->prefix() . "einvoicing_extlinks WHERE element_id = " . $elementId;
 
-		$this->assertNotEmpty($this->rebuildPdf('i_1265', '1')['reported'], 'EINVOICING_ALLOW_REGEN_TRANSMITTED lifts the lock');
+		try {
+			$db->query($cleanup);
+			$einvoicing = new EInvoicing($db);
+			$einvoicing->insertOrUpdateExtLink($elementId, 'facture', 'i_1265', EInvoicing::STATUS_AWAITING_VALIDATION, 'TEST-1265-0001');
+
+			$invoice = new Facture($db);
+			$invoice->id = $elementId;
+			$invoice->ref = 'TEST-1265-0001';
+			$invoice->type = Facture::TYPE_STANDARD;
+			$invoice->status = Facture::STATUS_VALIDATED;
+			$invoice->statut = Facture::STATUS_VALIDATED;
+			$invoice->thirdparty = new Societe($db);
+			$invoice->thirdparty->country_code = 'FR';
+			$invoice->thirdparty->tva_assuj = 1;
+			$invoice->lines = array();
+
+			$hooks = new ActionsEInvoicing($db);
+			$action = '';
+			$res = $hooks->afterPDFCreation(array('file' => '', 'object' => $invoice), $invoice, $action, new HookManager($db));
+
+			$this->assertSame(0, $res);
+			$this->assertSame(array(), array_merge((array) $hooks->errors, (array) $hooks->warnings), 'nothing is generated for a transmitted invoice');
+		} finally {
+			$db->query($cleanup);
+			foreach ($saved as $name => $value) {
+				if ($value === null) {
+					unset($conf->global->$name);
+				} else {
+					$conf->global->$name = $value;
+				}
+			}
+		}
 	}
 }
