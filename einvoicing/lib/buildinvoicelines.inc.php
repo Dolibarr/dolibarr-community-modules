@@ -206,7 +206,7 @@ if (!empty($billingContactIds) && $object->fetch_contact($billingContactIds[0]) 
 if (!($buyerParty instanceof Societe)) {
 	throw new \RuntimeException('einvoicing: invoice thirdparty is not a valid Societe (invoice id=' . $object->id . ')');
 }
-$sellerTaxRegistrations = einvoicingSellerTaxRegistrations($mysoc, (string) $buyerParty->country_code);
+$sellerTaxRegistrations = einvoicingSellerTaxRegistrations($mysoc, (string) $buyerCountryCode);
 // BT-45, the trading name of the buyer: Dolibarr keeps it on the third party as name_alias,
 // labelled "Alias name (commercial, trademark, ...)". A term that only repeats the name of the
 // party says nothing, and the norm asks for it only when it differs (issue #847).
