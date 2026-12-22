@@ -31,6 +31,7 @@
 use Luracast\Restler\RestException;
 
 require_once DOL_DOCUMENT_ROOT.'/compta/facture/class/facture.class.php';	// @phpstan-ignore requireOnce.fileNotFound (PHPStan takes DOL_DOCUMENT_ROOT from install/inc.php of the core, where it is '..')
+require_once DOL_DOCUMENT_ROOT.'/fourn/class/fournisseur.facture.class.php';	// @phpstan-ignore requireOnce.fileNotFound (same as above)
 require_once __DIR__.'/einvoicing.class.php';
 require_once __DIR__.'/einvoicingsyncpending.class.php';
 require_once __DIR__.'/providers/PDPProviderManager.class.php';
@@ -235,6 +236,63 @@ class EInvoicingApi extends DolibarrApi
 
 
 	/**
+	 * Get the e-invoice status of a supplier invoice
+	 *
+	 * The status the supplier invoice card shows: whether the invoice was received through the Access Point, its
+	 * current status (the last lifecycle status the Access Point accepted) and, when the last status we sent is
+	 * still pending or was refused by the Access Point, that status as last_sent_status.
+	 * Nothing here calls the Access Point.
+	 *
+	 * @param	int		$id		ID of the supplier invoice
+	 * @return	array<string,mixed>	E-invoice status of the supplier invoice
+	 * @phan-return array{id:int,ref:string,ref_supplier:string,element:string,received:bool,provider:string,flow_id:string,status:array{code:int,label:string},reason:array{code:string,label:string},status_message:string,last_sent_status:?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string},processing_rule:string}
+	 * @phpstan-return array{id:int,ref:string,ref_supplier:string,element:string,received:bool,provider:string,flow_id:string,status:array{code:int,label:string},reason:array{code:string,label:string},status_message:string,last_sent_status:?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string},processing_rule:string}
+	 *
+	 * @url	GET supplierinvoices/{id}
+	 *
+	 * @throws	RestException	403		Not allowed
+	 * @throws	RestException	404		Supplier invoice not found
+	 */
+	public function getSupplierInvoiceStatus($id)
+	{
+		$invoice = $this->fetchSupplierInvoice($id);
+
+		// As the card: a supplier invoice keyed in by hand has no link, and no e-invoice status.
+		$link = $this->fetchExtLink((int) $invoice->id, $invoice->element);
+		$current = null;
+		$lastSent = null;
+		if ($link !== null) {
+			$current = $this->fetchLastLifecycleMessage((int) $invoice->id, $invoice->element, true);
+			$last = $this->fetchLastLifecycleMessage((int) $invoice->id, $invoice->element);
+			if ($last !== null && in_array($last['validation_status'], array('Pending', 'Error'), true)) {
+				$lastSent = $last;
+			}
+		}
+
+		return array(
+			'id' => (int) $invoice->id,
+			'ref' => (string) $invoice->ref,
+			'ref_supplier' => (string) $invoice->ref_supplier,
+			'element' => (string) $invoice->element,
+			'received' => ($link !== null),
+			'provider' => $link !== null ? $link['provider'] : '',
+			'flow_id' => $link !== null ? $link['flow_id'] : '',
+			'status' => array(
+				'code' => $current !== null ? $current['status_code'] : EInvoicing::STATUS_UNKNOWN,
+				'label' => $current !== null ? $current['status_label'] : $this->einvoicing->getStatusLabel(EInvoicing::STATUS_UNKNOWN, $invoice->element),
+			),
+			'reason' => array(
+				'code' => $current !== null ? $current['reason_code'] : '',
+				'label' => $current !== null ? $current['reason_label'] : '',
+			),
+			'status_message' => $current !== null ? $current['status_message'] : '',
+			'last_sent_status' => $lastSent,
+			'processing_rule' => $this->einvoicing->getFlowProcessingRule((int) $invoice->id, (string) $invoice->element),
+		);
+	}
+
+
+	/**
 	 * Load a customer invoice the API user may read, with the same checks as the core route /invoices/{id}.
 	 *
 	 * @param	int		$id		ID of the customer invoice
@@ -265,21 +323,55 @@ class EInvoicingApi extends DolibarrApi
 	}
 
 	/**
+	 * Load a supplier invoice the API user may read, with the same checks as the core route /supplierinvoices/{id}.
+	 *
+	 * @param	int		$id		ID of the supplier invoice
+	 * @return	FactureFournisseur
+	 *
+	 * @throws	RestException	403		Not allowed
+	 * @throws	RestException	404		Supplier invoice not found
+	 */
+	private function fetchSupplierInvoice($id)
+	{
+		if (!DolibarrApiAccess::$user->hasRight('einvoicing', 'read') || !DolibarrApiAccess::$user->hasRight('fournisseur', 'facture', 'lire')) {
+			// @phan-suppress-next-line PhanTypeMismatchArgument (the PHPDoc of RestException types the code as a string on the older cores)
+			throw new RestException(403);	// @phpstan-ignore argument.type (the PHPDoc of RestException types the code as a string on the older cores, 18.0 among them)
+		}
+
+		$invoice = new FactureFournisseur($this->db);
+		if ($invoice->fetch((int) $id) <= 0) {
+			// @phan-suppress-next-line PhanTypeMismatchArgument (same as above)
+			throw new RestException(404, 'Supplier invoice not found');	// @phpstan-ignore argument.type (same as above)
+		}
+
+		if (!DolibarrApi::_checkAccessToResource('fournisseur', $invoice->id, 'facture_fourn', 'facture')) {
+			// @phan-suppress-next-line PhanTypeMismatchArgument (same as above)
+			throw new RestException(403, 'Access not allowed for login '.DolibarrApiAccess::$user->login);	// @phpstan-ignore argument.type (same as above)
+		}
+
+		return $invoice;
+	}
+
+	/**
 	 * Last lifecycle message of an invoice.
 	 *
 	 * @param	int		$elementId		ID of the invoice
-	 * @param	string	$elementType	Element of the invoice ('facture')
+	 * @param	string	$elementType	Element of the invoice ('facture', 'invoice_supplier')
+	 * @param	bool	$onlyAccepted	Only a message the Access Point accepted (validation status Ok)
 	 * @return	?array<string,mixed>	The message, null when there is none
 	 * @phan-return ?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}
 	 * @phpstan-return ?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}
 	 */
-	private function fetchLastLifecycleMessage($elementId, $elementType)
+	private function fetchLastLifecycleMessage($elementId, $elementType, $onlyAccepted = false)
 	{
 		$sql = "SELECT rowid, flow_id, provider, direction, lc_status, lc_status_message, lc_validation_status, lc_validation_message,";
 		$sql .= " lc_reason_code, lc_recipient_roles, date_creation";
 		$sql .= " FROM ".$this->db->prefix()."einvoicing_lifecycle_msg";
 		$sql .= " WHERE element_type = '".$this->db->escape($elementType)."'";
 		$sql .= " AND element_id = ".((int) $elementId);
+		if ($onlyAccepted) {
+			$sql .= " AND lc_validation_status = 'Ok'";
+		}
 		$sql .= " ORDER BY rowid DESC";
 		$sql .= $this->db->plimit(1);
 
@@ -326,6 +418,32 @@ class EInvoicingApi extends DolibarrApi
 			'validation_status' => (string) $obj->lc_validation_status,
 			'validation_message' => (string) $obj->lc_validation_message,
 		);
+	}
+
+	/**
+	 * Link of an element with the Access Point, if any: the row the import of a received invoice writes.
+	 *
+	 * @param	int		$elementId		ID of the element
+	 * @param	string	$elementType	Element type ('invoice_supplier')
+	 * @return	?array{provider:string,flow_id:string}
+	 */
+	private function fetchExtLink($elementId, $elementType)
+	{
+		$sql = "SELECT provider, flow_id FROM ".$this->db->prefix()."einvoicing_extlinks";
+		$sql .= " WHERE element_type = '".$this->db->escape($elementType)."'";
+		$sql .= " AND element_id = ".((int) $elementId);
+		$sql .= " ORDER BY rowid DESC";
+		$sql .= $this->db->plimit(1);
+
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			dol_syslog(__METHOD__.' '.$this->db->lasterror(), LOG_ERR);
+			return null;
+		}
+		$obj = $this->db->fetch_object($resql);
+		$this->db->free($resql);
+
+		return $obj ? array('provider' => (string) $obj->provider, 'flow_id' => (string) $obj->flow_id) : null;
 	}
 
 	/**
