@@ -129,10 +129,9 @@ class box_einvoicing_permonth extends ModeleBoxes
 			return $result;
 		}
 
-		$masterentity = getDolGlobalInt('EINVOICING_MULTICOMPANY_USE_MASTER_SETUP');
 		$sql = "SELECT d.flow_type, d.flow_direction, ".implode(", ", $columns);
 		$sql .= " FROM ".$this->db->prefix()."einvoicing_document as d";
-		$sql .= " WHERE d.entity IN (".($masterentity ? $masterentity : getEntity('document')).")";
+		$sql .= " WHERE d.entity IN (".(getDolGlobalInt('EINVOICING_MULTICOMPANY_USE_MASTER_SETUP') ? getDolGlobalInt('EINVOICING_MULTICOMPANY_USE_MASTER_SETUP') : getEntity('document')).")";
 		$sql .= " AND ((d.flow_type = 'CustomerInvoice' AND d.flow_direction = 'Out') OR (d.flow_type = 'SupplierInvoice' AND d.flow_direction = 'In'))";
 		$sql .= " AND d.flow_id IS NOT NULL AND d.flow_id <> ''";
 		$sql .= " AND d.submittedat >= '".$this->db->idate($starts[$periods[0]])."'";
