@@ -202,6 +202,7 @@ if ($action == 'confirm_retry' && $rowid > 0 && $permissiontowrite && $confirm =
 			// The scheduled job or the Synchronize button is importing flows, maybe this one
 			setEventMessages($langs->trans("EInvoiceSyncAlreadyRunning"), null, 'warnings');
 		} else {
+			$syncres = null;
 			try {
 				$syncres = $provider->syncFlow($object->flow_id, null);
 			} finally {
@@ -337,6 +338,7 @@ if ($action == 'confirm_linkthirdparty' && $rowid > 0 && $permissiontowrite) {
 				} elseif (($locked = $provider->acquireSyncLock()) === false) {
 					setEventMessages($langs->trans("EInvoiceSyncAlreadyRunning"), null, 'warnings');
 				} else {
+					$syncres = null;
 					try {
 						$syncres = $provider->syncFlow($object->flow_id, null);
 					} finally {
