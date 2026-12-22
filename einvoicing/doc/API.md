@@ -158,7 +158,9 @@ The status the supplier invoice card shows, with the same rules. The Access Poin
   `last_sent_status`, as its card shows no e-invoice status.
 - `status`, `reason` and `status_message`: the current status, which is the last lifecycle status
   the Access Point accepted, whether it sent it to us or accepted one we sent (approval, dispute,
-  refusal, payment…).
+  refusal, payment…). A received invoice that has no accepted status yet also has status code `0`
+  (unknown), where its card shows `-`: `received` is then true, which tells it from an invoice keyed
+  in by hand, and a status we sent that is still pending comes in `last_sent_status`.
 - `last_sent_status`: the last status we sent, only while the Access Point has not accepted it yet
   (`validation_status` `Pending`) or refused it (`Error`, with the reason in `validation_message`),
   `null` otherwise. Once accepted, it becomes the current status.

@@ -434,9 +434,12 @@ class EInvoicingApiTest extends CommonClassTest
 		DolibarrApiAccess::$user = $this->makeApiUser(true, false, true, false);
 		$api = new EInvoicingApi();
 
-		$this->assertSame(403, $this->refusedWith(function () use ($api, $invoiceId) {
+		try {
 			$api->getSupplierInvoiceStatus($invoiceId);
-		}));
+			$this->fail('The call was not refused');
+		} catch (RestException $e) {
+			$this->assertSame(403, (int) $e->getCode());
+		}
 	}
 
 	/**
@@ -447,9 +450,12 @@ class EInvoicingApiTest extends CommonClassTest
 		DolibarrApiAccess::$user = $this->makeApiUser(true, false, false, true);
 		$api = new EInvoicingApi();
 
-		$this->assertSame(404, $this->refusedWith(function () use ($api) {
+		try {
 			$api->getSupplierInvoiceStatus(999999042);
-		}));
+			$this->fail('The call was not refused');
+		} catch (RestException $e) {
+			$this->assertSame(404, (int) $e->getCode());
+		}
 	}
 
 	/**
@@ -473,7 +479,31 @@ class EInvoicingApiTest extends CommonClassTest
 		$this->assertSame('', $status['flow_id']);
 		$this->assertSame(EInvoicing::STATUS_UNKNOWN, $status['status']['code']);
 		$this->assertSame('', $status['reason']['code']);
-		$this->assertNull($status['last_sent_status']);
+		$this->assertTrue($status['last_sent_status'] === null, 'No last sent status on an invoice keyed in by hand');
+	}
+
+	/**
+	 * A received supplier invoice whose only status we sent is still pending: no accepted status yet, so the status is
+	 * unknown (the card shows "-") and the pending one is reported beside it.
+	 *
+	 * @return void
+	 */
+	public function testReceivedSupplierInvoiceWithoutAcceptedStatus()
+	{
+		$invoiceId = $this->firstInvoiceId('facture_fourn');
+		$this->writeHistory($invoiceId, EInvoicing::STATUS_DEPOSITED, array(
+			array('direction' => 'OUT', 'status' => EInvoicing::STATUS_TAKEN_OVER, 'validation' => 'Pending'),
+		), 'invoice_supplier');
+		DolibarrApiAccess::$user = $this->makeApiUser(true, false, false, true);
+
+		$api = new EInvoicingApi();
+		$status = $api->getSupplierInvoiceStatus($invoiceId);
+
+		$this->assertTrue($status['received']);
+		$this->assertSame(EInvoicing::STATUS_UNKNOWN, $status['status']['code']);
+		$this->assertSame('', $status['status_message']);
+		$this->assertIsArray($status['last_sent_status']);
+		$this->assertSame(EInvoicing::STATUS_TAKEN_OVER, $status['last_sent_status']['status_code']);
 	}
 
 	/**

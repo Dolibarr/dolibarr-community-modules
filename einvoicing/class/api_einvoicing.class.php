@@ -257,16 +257,12 @@ class EInvoicingApi extends DolibarrApi
 	{
 		$invoice = $this->fetchSupplierInvoice($id);
 
-		// As the card: a supplier invoice keyed in by hand has no link, and no e-invoice status.
-		$link = $this->fetchExtLink((int) $invoice->id, $invoice->element);
-		$current = null;
+		// The reads of the supplier invoice card: a supplier invoice keyed in by hand has no link, and no e-invoice status.
+		$received = $this->einvoicing->fetchReceivedInvoiceStatus((int) $invoice->id, $invoice->element);
+		$current = $received['current'] !== null ? $this->formatLifecycleMessage($received['current'], $invoice->element) : null;
 		$lastSent = null;
-		if ($link !== null) {
-			$current = $this->fetchLastLifecycleMessage((int) $invoice->id, $invoice->element, true);
-			$last = $this->fetchLastLifecycleMessage((int) $invoice->id, $invoice->element);
-			if ($last !== null && in_array($last['validation_status'], array('Pending', 'Error'), true)) {
-				$lastSent = $last;
-			}
+		if ($received['last'] !== null && in_array((string) $received['last']->lc_validation_status, array('Pending', 'Error'), true)) {
+			$lastSent = $this->formatLifecycleMessage($received['last'], $invoice->element);
 		}
 
 		return array(
@@ -274,9 +270,9 @@ class EInvoicingApi extends DolibarrApi
 			'ref' => (string) $invoice->ref,
 			'ref_supplier' => (string) $invoice->ref_supplier,
 			'element' => (string) $invoice->element,
-			'received' => ($link !== null),
-			'provider' => $link !== null ? $link['provider'] : '',
-			'flow_id' => $link !== null ? $link['flow_id'] : '',
+			'received' => ($received['provider'] !== ''),
+			'provider' => $received['provider'],
+			'flow_id' => $received['flow_id'],
 			'status' => array(
 				'code' => $current !== null ? $current['status_code'] : EInvoicing::STATUS_UNKNOWN,
 				'label' => $current !== null ? $current['status_label'] : $this->einvoicing->getStatusLabel(EInvoicing::STATUS_UNKNOWN, $invoice->element),
@@ -356,22 +352,18 @@ class EInvoicingApi extends DolibarrApi
 	 * Last lifecycle message of an invoice.
 	 *
 	 * @param	int		$elementId		ID of the invoice
-	 * @param	string	$elementType	Element of the invoice ('facture', 'invoice_supplier')
-	 * @param	bool	$onlyAccepted	Only a message the Access Point accepted (validation status Ok)
+	 * @param	string	$elementType	Element of the invoice ('facture')
 	 * @return	?array<string,mixed>	The message, null when there is none
 	 * @phan-return ?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}
 	 * @phpstan-return ?array{id:int,date:int,direction:string,provider:string,flow_id:string,status_code:int,status_label:string,status_message:string,reason_code:string,reason_label:string,recipient_roles:string,validation_status:string,validation_message:string}
 	 */
-	private function fetchLastLifecycleMessage($elementId, $elementType, $onlyAccepted = false)
+	private function fetchLastLifecycleMessage($elementId, $elementType)
 	{
 		$sql = "SELECT rowid, flow_id, provider, direction, lc_status, lc_status_message, lc_validation_status, lc_validation_message,";
 		$sql .= " lc_reason_code, lc_recipient_roles, date_creation";
 		$sql .= " FROM ".$this->db->prefix()."einvoicing_lifecycle_msg";
 		$sql .= " WHERE element_type = '".$this->db->escape($elementType)."'";
 		$sql .= " AND element_id = ".((int) $elementId);
-		if ($onlyAccepted) {
-			$sql .= " AND lc_validation_status = 'Ok'";
-		}
 		$sql .= " ORDER BY rowid DESC";
 		$sql .= $this->db->plimit(1);
 
@@ -418,32 +410,6 @@ class EInvoicingApi extends DolibarrApi
 			'validation_status' => (string) $obj->lc_validation_status,
 			'validation_message' => (string) $obj->lc_validation_message,
 		);
-	}
-
-	/**
-	 * Link of an element with the Access Point, if any: the row the import of a received invoice writes.
-	 *
-	 * @param	int		$elementId		ID of the element
-	 * @param	string	$elementType	Element type ('invoice_supplier')
-	 * @return	?array{provider:string,flow_id:string}
-	 */
-	private function fetchExtLink($elementId, $elementType)
-	{
-		$sql = "SELECT provider, flow_id FROM ".$this->db->prefix()."einvoicing_extlinks";
-		$sql .= " WHERE element_type = '".$this->db->escape($elementType)."'";
-		$sql .= " AND element_id = ".((int) $elementId);
-		$sql .= " ORDER BY rowid DESC";
-		$sql .= $this->db->plimit(1);
-
-		$resql = $this->db->query($sql);
-		if (!$resql) {
-			dol_syslog(__METHOD__.' '.$this->db->lasterror(), LOG_ERR);
-			return null;
-		}
-		$obj = $this->db->fetch_object($resql);
-		$this->db->free($resql);
-
-		return $obj ? array('provider' => (string) $obj->provider, 'flow_id' => (string) $obj->flow_id) : null;
 	}
 
 	/**

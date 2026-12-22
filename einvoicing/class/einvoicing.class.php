@@ -2395,6 +2395,79 @@ class EInvoicing
 	}
 
 	/**
+	 * E-invoice status of an invoice received through the Access Point, as the supplier invoice card and the REST
+	 * route einvoicingapi/supplierinvoices/{id} show it.
+	 *
+	 * The link is the latest llx_einvoicing_extlinks row. Without one (an invoice keyed in by hand), or with no provider
+	 * on it, the invoice was not received and the lifecycle messages are not read.
+	 *
+	 * @param	int		$elementId		Id of the invoice
+	 * @param	string	$elementType	Element type ('invoice_supplier')
+	 * @return	array{provider:string,flow_id:string,current:?stdClass,last:?stdClass}	provider is empty when not received;
+	 *									current is the last lifecycle message the AP accepted (lc_validation_status Ok),
+	 *									last the last lifecycle message whatever its validation, both rows of
+	 *									llx_einvoicing_lifecycle_msg, null when there is none
+	 */
+	public function fetchReceivedInvoiceStatus($elementId, $elementType)
+	{
+		$result = array('provider' => '', 'flow_id' => '', 'current' => null, 'last' => null);
+
+		$sql = "SELECT provider, flow_id FROM " . $this->db->prefix() . "einvoicing_extlinks";
+		$sql .= " WHERE element_type = '" . $this->db->escape($elementType) . "'";
+		$sql .= " AND element_id = " . (int) $elementId;
+		$sql .= " ORDER BY rowid DESC";
+		$sql .= $this->db->plimit(1);
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			dol_syslog(__METHOD__ . ' ' . $this->db->lasterror(), LOG_ERR);
+			return $result;
+		}
+		$obj = $this->db->fetch_object($resql);
+		$this->db->free($resql);
+		if (!$obj || empty($obj->provider)) {
+			return $result;
+		}
+		$result['provider'] = (string) $obj->provider;
+		$result['flow_id'] = (string) $obj->flow_id;
+
+		$result['current'] = $this->fetchLastLifecycleRow($elementId, $elementType, true);
+		$result['last'] = $this->fetchLastLifecycleRow($elementId, $elementType, false);
+
+		return $result;
+	}
+
+	/**
+	 * Last row of llx_einvoicing_lifecycle_msg for an element.
+	 *
+	 * @param	int		$elementId		Id of the element
+	 * @param	string	$elementType	Element type
+	 * @param	bool	$onlyAccepted	Only a message the Access Point accepted (lc_validation_status Ok)
+	 * @return	?stdClass				The row, null when there is none
+	 */
+	private function fetchLastLifecycleRow($elementId, $elementType, $onlyAccepted)
+	{
+		$sql = "SELECT rowid, flow_id, provider, direction, lc_status, lc_status_message, lc_validation_status, lc_validation_message,";
+		$sql .= " lc_reason_code, lc_recipient_roles, date_creation";
+		$sql .= " FROM " . $this->db->prefix() . "einvoicing_lifecycle_msg";
+		$sql .= " WHERE element_type = '" . $this->db->escape($elementType) . "'";
+		$sql .= " AND element_id = " . (int) $elementId;
+		if ($onlyAccepted) {
+			$sql .= " AND lc_validation_status = 'Ok'";
+		}
+		$sql .= " ORDER BY rowid DESC";
+		$sql .= $this->db->plimit(1);
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			dol_syslog(__METHOD__ . ' ' . $this->db->lasterror(), LOG_ERR);
+			return null;
+		}
+		$obj = $this->db->fetch_object($resql);
+		$this->db->free($resql);
+
+		return $obj ? $obj : null;
+	}
+
+	/**
 	 * supplierInvoiceCardBlock
 	 *
 	 * @param 	FactureFournisseur 		$object			FactureFournisseur
@@ -2409,19 +2482,10 @@ class EInvoicing
 
 		$resprints = '';
 
-		// Check if this invoice is present into einvoicing_extlinks table to know if it is an imported object
-		$provider = '';
-		$sql = "SELECT rowid, provider FROM " . $this->db->prefix() . "einvoicing_extlinks";
-		$sql .= " WHERE element_type = '" . $this->db->escape($object->element) . "'";
-		$sql .= " AND element_id = " . (int) $object->id;
-		$sql .= " LIMIT 1";
-		$resql = $this->db->query($sql);
-		if ($resql && $this->db->num_rows($resql) > 0) {
-			$obj = $this->db->fetch_object($resql);
-
-			$provider = $obj->provider;
-		}
-		$this->db->free($resql);
+		// Check if this invoice is present into einvoicing_extlinks table to know if it is an imported object.
+		// Same reads as the REST route einvoicingapi/supplierinvoices/{id}, so both show the same status.
+		$receivedStatus = $this->fetchReceivedInvoiceStatus((int) $object->id, $object->element);
+		$provider = $receivedStatus['provider'];
 
 		// Add block only for imported invoices
 
@@ -2546,18 +2610,10 @@ class EInvoicing
 		if ($provider) {
 			// Get current status
 			$currentStatus = '-';
-			$sql = "SELECT lc_status, lc_reason_code, lc_status_message, lc_recipient_roles FROM " . $this->db->prefix() . "einvoicing_lifecycle_msg";
-			$sql .= " WHERE element_type = '" . $this->db->escape($object->element) . "'";
-			$sql .= " AND element_id = " . (int) $object->id;
-			$sql .= " AND lc_validation_status = 'Ok'";
-			$sql .= " ORDER BY rowid DESC LIMIT 1";
-			$resql = $this->db->query($sql);
-			$obj = null;
-			if ($resql && $this->db->num_rows($resql) > 0) {
-				$obj = $this->db->fetch_object($resql);
+			$obj = $receivedStatus['current'];
+			if ($obj) {
 				$currentStatus = $this->getStatusLabel($obj->lc_status, $object->element, $obj->lc_recipient_roles ?? '');
 			}
-			$this->db->free($resql);
 			// Current status
 			$resprints .= '<tr class="treinvoicing_collapseseparator">';
 			$resprints .= '<td class="">' . $langs->trans("einvoicingInvoiceStatus") . '</td>';
@@ -2591,14 +2647,8 @@ class EInvoicing
 
 			// Get last sent status to know if we need to add the JavaScript for real time update of status and to display last sent status validation if it is pending or in error
 			$lastSentStatus = array();
-			$sql = "SELECT lc_status, lc_status_message, lc_validation_status, lc_validation_message";
-			$sql .= " FROM " . $this->db->prefix() . "einvoicing_lifecycle_msg";
-			$sql .= " WHERE element_type = '" . $this->db->escape($object->element) . "'";
-			$sql .= " AND element_id = " . (int) $object->id;
-			$sql .= " ORDER BY rowid DESC LIMIT 1";
-			$resql = $this->db->query($sql);
-			if ($resql && $this->db->num_rows($resql) > 0) {
-				$obj = $this->db->fetch_object($resql);
+			$obj = $receivedStatus['last'];
+			if ($obj) {
 				$lastSentStatus = [
 					'lc_status' => $obj->lc_status,
 					'lc_status_message' => $obj->lc_status_message,
@@ -2606,7 +2656,6 @@ class EInvoicing
 					'lc_validation_message' => $obj->lc_validation_message
 				];
 			}
-			$this->db->free($resql);
 
 			if (!empty($lastSentStatus) && ($lastSentStatus['lc_validation_status'] == 'Pending' || $lastSentStatus['lc_validation_status'] == 'Error')) {
 				$statusLabel = $this->getStatusLabel($lastSentStatus['lc_status'], $object->element);
