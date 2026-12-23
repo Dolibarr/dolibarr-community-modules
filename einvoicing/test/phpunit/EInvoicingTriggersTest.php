@@ -1131,4 +1131,33 @@ class EInvoicingTriggersTest extends CommonClassTest
 		$this->assertNull($this->storedBuyerOrderLine($lineWithValue, 'facturedet'), 'Deleting the invoice must delete the value of its lines');
 		$this->assertNull($this->storedBuyerOrderLine((int) $order->lines[0]->id, 'commandedet'), 'Deleting the order must delete the value of its lines');
 	}
+
+	/**
+	 * An invoice to a customer outside France created by code (API, cron, clone) is out of scope from
+	 * its creation on, and one still Unknown is settled at its validation, as 1.3.0 did (#1339).
+	 *
+	 * @return void
+	 */
+	public function testAnInvoiceToACustomerOutsideFranceIsIgnoredWhenCreatedByCode()
+	{
+		global $conf, $db, $langs, $user;
+
+		$this->setConst('EINVOICING_DISABLE_SYNC_DOLI_TO_AP', '');
+		$this->setConst('EINVOICING_EINVOICE_IN_REAL_TIME', '0');
+		$einvoicing = new EInvoicing($db);
+		$trigger = new InterfaceEInvoicingTriggers($db);
+
+		$invoice = $this->serviceInvoice(null);
+		$invoice->thirdparty->country_code = 'BE';
+		$this->assertGreaterThanOrEqual(0, $trigger->runTrigger('BILL_CREATE', $invoice, $user, $langs, $conf));
+		$this->assertSame(EInvoicing::STATUS_IGNORE, (int) $einvoicing->fetchLastknownInvoiceStatus($invoice->id, $invoice->ref)['code']);
+
+		$invoice = $this->serviceInvoice(null);
+		$invoice->thirdparty->country_code = 'BE';
+		$invoice->newref = 'TEST-1339-0001';
+		$this->assertGreaterThanOrEqual(0, $trigger->runTrigger('BILL_VALIDATE', $invoice, $user, $langs, $conf));
+		$this->assertSame(EInvoicing::STATUS_IGNORE, (int) $einvoicing->fetchLastknownInvoiceStatus($invoice->id, $invoice->newref)['code']);
+
+		$db->query("DELETE FROM " . $db->prefix() . "einvoicing_extlinks WHERE element_id = " . self::CASH_IN_ELEMENT_ID);
+	}
 }
