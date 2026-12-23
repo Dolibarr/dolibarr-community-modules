@@ -115,6 +115,7 @@ class AbstractPDPProviderTest extends CommonClassTest
 		$this->assertSame(1, $result['res'], 'A skipped run is not an error: the cron job does not fail');
 		$this->assertSame(1, $result['alreadyrunning'], 'A skipped run says why');
 		$this->assertSame(0, $result['syncedFlows'], 'A skipped run imports nothing');
+		$this->assertSame(array(), $result['actions'], 'The document list reads the actions without a guard');
 
 		$running->releaseSyncLock();
 		$result = $provider->syncFlowsLocked(0, 10);

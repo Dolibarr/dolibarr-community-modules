@@ -855,7 +855,12 @@ abstract class AbstractPDPProvider
 	 */
 	public function acquireSyncLock()
 	{
-		return $this->acquireNamedLock($this->getSyncLockName(), 0);
+		$locked = $this->acquireNamedLock($this->getSyncLockName(), 0);
+		if ($locked === false) {
+			dol_syslog(__METHOD__." Another synchronization is running, this run is skipped", LOG_WARNING, 0, "_einvoicing");
+		}
+
+		return $locked;
 	}
 
 	/**
@@ -883,10 +888,9 @@ abstract class AbstractPDPProvider
 		$locked = $this->acquireSyncLock();
 		if ($locked === false) {
 			$langs->load('einvoicing@einvoicing');
-			dol_syslog(__METHOD__." Another synchronization is running, this one is skipped", LOG_WARNING, 0, "_einvoicing");
 
 			return array('res' => 1, 'alreadyrunning' => 1, 'messages' => array($langs->trans("EInvoiceSyncAlreadyRunning")),
-				'totalFlows' => null, 'alreadyExist' => 0, 'syncedFlows' => 0, 'batchlimit' => $limit);
+				'totalFlows' => null, 'alreadyExist' => 0, 'syncedFlows' => 0, 'batchlimit' => $limit, 'actions' => array());
 		}
 
 		try {
