@@ -1120,7 +1120,7 @@ if ($notSubjectToVatGroups > 0) {
 	}
 }
 
-// The PMT, PMD, AAB, and TXD notes are handled separately.
+// The PMT, PMD, AAB, TXD and ADN notes are handled separately.
 // The other EINVOICING_EXTRA_<CODE> constants are added as structured notes BT-21 / BT-22.
 $documentNotes = array();
 
@@ -1150,7 +1150,7 @@ if (!$resqlExtraNotes) {
 		}
 
 		// These codes already have dedicated variables.
-		if (in_array($subjectCode, array('PMT', 'PMD', 'AAB', 'TXD'), true)) {
+		if (in_array($subjectCode, array('PMT', 'PMD', 'AAB', 'TXD', 'ADN'), true)) {
 			continue;
 		}
 
