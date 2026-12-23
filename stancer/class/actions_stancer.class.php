@@ -275,23 +275,49 @@ class ActionsStancer
 			}
 		}
 
-		// Refund confirmation for credit notes
-		if ($action == "stancerRefund" && $object->type == Facture::TYPE_CREDIT_NOTE) {
-			$formconfirm = '';
+		// Refund confirmation for credit notes: payment to refund, amount, orders to cancel
+		if ($action == "stancerRefund" && $object instanceof Facture && $object->type == Facture::TYPE_CREDIT_NOTE) {
 			$form = new Form($object->db);
+			$sources = stancerCreditNoteRefundSources($object);
+			$remain = stancerCreditNoteRemain($object);
+			$currency = $object->multicurrency_code ?: $conf->currency;
 
-			$amountToRefund = abs((float) $object->total_ttc);
-			$message = $langs->trans('StancerRefundConfirmMessage', price($amountToRefund), $object->multicurrency_code ?: 'EUR');
+			$formquestion = array();
+			if (count($sources) > 1) {
+				$values = array();
+				foreach ($sources as $sid => $src) {
+					$values[$sid] = $src['label'];
+				}
+				$formquestion[] = array('type' => 'select', 'name' => 'stancer_source', 'label' => $langs->trans('StancerRefundPaymentToRefund'), 'values' => $values, 'default' => (string) array_key_first($sources), 'select_show_empty' => 0);
+			} elseif (count($sources) == 1) {
+				$formquestion[] = array('type' => 'hidden', 'name' => 'stancer_source', 'value' => (string) array_key_first($sources));
+			}
+			$formquestion[] = array('type' => 'text', 'name' => 'stancer_refund_amount', 'label' => $langs->trans('StancerRefundAmount', $currency), 'value' => price($remain), 'morecss' => 'width75 right');
+			$orders = stancerCreditNoteOrdersToCancel($object);
+			if (!empty($orders)) {
+				$refs = array();
+				foreach ($orders as $order) {
+					$refs[] = $order->ref;
+				}
+				$formquestion[] = array('type' => 'checkbox', 'name' => 'stancer_cancel_order', 'label' => $langs->trans('StancerRefundCancelOrder', implode(', ', $refs)), 'value' => false);
+			}
 
-			// Show original invoice info
+			$message = '';
+			if (empty($sources)) {
+				$message = $langs->trans('StancerRefundNoLinkedPayment');
+			} else {
+				$first = reset($sources);
+				$refundedCents = stancerRefundedAmountCents($first['stancer_id']);
+				$message = $langs->trans('StancerRefundConfirmCreditNote', price($first['paid'], 0, $langs, 1, -1, -1, $currency), ($refundedCents === false ? $langs->trans('StancerRefundRefundsUnknown') : price($refundedCents / 100, 0, $langs, 1, -1, -1, $currency)), price($remain, 0, $langs, 1, -1, -1, $currency));
+			}
 			if (!empty($object->fk_facture_source)) {
 				$originalInvoice = new Facture($this->db);
 				if ($originalInvoice->fetch($object->fk_facture_source) > 0) {
-					$message .= '<br><br>' . $langs->trans('StancerRefundOriginalInvoice', $originalInvoice->ref);
+					$message .= '<br>' . $langs->trans('StancerRefundOriginalInvoice', $originalInvoice->ref);
 				}
 			}
 
-			$formconfirm = $form->formconfirm($_SERVER["PHP_SELF"] . '?id=' . $object->id, $langs->trans('StancerRefundTitle'), $message, 'confirm_stancerRefund', '', 'no', 1, 300);
+			$formconfirm = $form->formconfirm($_SERVER["PHP_SELF"] . '?id=' . $object->id, $langs->trans('StancerRefundTitle'), $message, 'confirm_stancerRefund', $formquestion, 'no', 1, 330, 600);
 			$this->results = array('StancerRefund' => 999);
 			$this->resprints = $formconfirm;
 			return 0;
@@ -655,38 +681,24 @@ class ActionsStancer
 			}
 
 			// Stancer refund for credit notes
-			if ($action == "confirm_stancerRefund" && $object instanceof Facture && $object->type == Facture::TYPE_CREDIT_NOTE && $this->stancerMoneyActionAllowed($user, $action)) {
+			if ($action == "confirm_stancerRefund" && GETPOST('confirm', 'alpha') == 'yes' && $object instanceof Facture && $object->type == Facture::TYPE_CREDIT_NOTE && $this->stancerMoneyActionAllowed($user, $action)) {
 				dol_syslog("stancer doActions confirm_stancerRefund for credit note id=" . $object->id);
 
-				// Find the original invoice
-				if (!empty($object->fk_facture_source)) {
-					$originalInvoice = new Facture($this->db);
-					if ($originalInvoice->fetch($object->fk_facture_source) > 0) {
-						// Find the Stancer payment
-						$sp = new Stancer_payments($this->db);
-						$resSP = $sp->fetchAll('DESC', 't.rowid', 1, 0, array(
-							'customsql' => "live_mode = '" . getDolGlobalString('STANCER_IS_PROD', '0') . "' AND status = '" . Stancer_payments::STATUS_CAPTURED . "' AND (unique_id LIKE '%INV=" . ((int) $originalInvoice->id) . "' OR unique_id LIKE '%INV=" . ((int) $originalInvoice->id) . ".%' OR order_id LIKE '%" . $this->db->escape($originalInvoice->ref) . "%')"
-						));
+				$stancerId = GETPOST('stancer_source', 'alphanohtml');
+				$amount = (float) price2num(GETPOST('stancer_refund_amount', 'alphanohtml'), 'MT');
+				$cancelOrder = in_array(GETPOST('stancer_cancel_order', 'alpha'), array('1', 'on', 'true'), true);
 
-						if (is_array($resSP) && count($resSP) > 0) {
-							$stancerPayment = reset($resSP);
-							// Amount in cents (credit note amount is negative, we need positive)
-							$amountCents = StancerApi::toCents(abs((float) $object->total_ttc));
-
-							$result = stancerCreateRefund($stancerPayment->stancer_id, $amountCents);
-
-							if (empty($result->error)) {
-								setEventMessage($langs->trans('StancerRefundSuccess', $result->refund_id), 'mesgs');
-							} else {
-								setEventMessage($langs->trans('StancerRefundError', $result->error), 'errors');
-								$error++;
-							}
-						} else {
-							setEventMessage($langs->trans('StancerRefundNoPaymentFound'), 'errors');
-							$error++;
-						}
-					}
+				$result = stancerRefundCreditNote($object, $stancerId, $amount, $cancelOrder, $user);
+				if (!empty($result->warnings)) {
+					setEventMessages(null, $result->warnings, 'warnings');
 				}
+				if (empty($result->error)) {
+					setEventMessages($langs->trans('StancerRefundSuccess', $result->refund_id), null, 'mesgs');
+					header('Location: ' . $_SERVER["PHP_SELF"] . '?id=' . ((int) $object->id));
+					exit;
+				}
+				setEventMessages($result->error, null, 'errors');
+				$error++;
 			}
 		}
 
@@ -1491,48 +1503,21 @@ class ActionsStancer
 		// Payment link for propal is now displayed in formBuilddocOptions hook (bottom of page)
 
 		if ($currentcontext == 'invoicecard' && $object instanceof Facture) {
-			// Button for credit notes (avoir) - Stancer refund
-			if ($object->type == Facture::TYPE_CREDIT_NOTE && $object->status == Facture::STATUS_VALIDATED) {
-				$canRefund = false;
-				$refundBtnClass = "butActionRefused";
-				$refundTooltip = $langs->trans('StancerRefundNoLinkedPayment');
-
-				// Check if this credit note is linked to an original invoice with a Stancer payment
-				if (!empty($object->fk_facture_source)) {
-					$originalInvoice = new Facture($this->db);
-					if ($originalInvoice->fetch($object->fk_facture_source) > 0) {
-						// Search for a captured Stancer payment on the original invoice
-						$sp = new Stancer_payments($this->db);
-						$resSP = $sp->fetchAll('DESC', 't.rowid', 1, 0, array(
-							'customsql' => "live_mode = '" . getDolGlobalString('STANCER_IS_PROD', '0') . "' AND status = '" . Stancer_payments::STATUS_CAPTURED . "' AND (unique_id LIKE '%INV=" . ((int) $originalInvoice->id) . "' OR unique_id LIKE '%INV=" . ((int) $originalInvoice->id) . ".%' OR order_id LIKE '%" . $this->db->escape($originalInvoice->ref) . "%')"
-						));
-						if (is_array($resSP) && count($resSP) > 0) {
-							$canRefund = true;
-							$refundBtnClass = "butAction";
-							$refundTooltip = '';
-						}
-					}
+			// Button for credit notes (avoir) - Stancer refund, on the card payment of the source invoice
+			if ($object->type == Facture::TYPE_CREDIT_NOTE && $object->status == Facture::STATUS_VALIDATED && empty($object->paye)) {
+				$refundTooltip = '';
+				if (!$user->hasRight('stancer', 'write')) {
+					$refundTooltip = $langs->trans('NotEnoughPermissions');
+				} elseif (empty(stancerCreditNoteRefundSources($object))) {
+					$refundTooltip = $langs->trans('StancerRefundNoLinkedPayment');
+				} elseif (stancerCreditNoteRemain($object) <= 0) {
+					$refundTooltip = $langs->trans('StancerRefundAlreadyDone');
 				}
 
-				// Check if refund already exists for this credit note
-				if ($canRefund) {
-					dol_include_once('/stancer/class/stancer_refunds.class.php');
-					$existingRefund = new Stancer_refunds($this->db);
-					// Check by amount matching (credit note amount in cents)
-					$creditNoteAmountCents = StancerApi::toCents(abs((float) $object->total_ttc));
-					$sql = "SELECT rowid FROM " . MAIN_DB_PREFIX . "stancer_stancer_refunds WHERE amount = " . ((int) $creditNoteAmountCents) . " AND fk_soc = " . ((int) $object->socid);
-					$resql = $this->db->query($sql);
-					if ($resql && $this->db->num_rows($resql) > 0) {
-						$canRefund = false;
-						$refundBtnClass = "butActionRefused";
-						$refundTooltip = $langs->trans('StancerRefundAlreadyDone');
-					}
-				}
-
-				if ($canRefund) {
-					print '<div class="inline-block divButAction"><a class="' . $refundBtnClass . '" href="' . $_SERVER["PHP_SELF"] . '?id=' . $object->id . '&action=stancerRefund">' . $langs->trans('StancerRefundStart') . '</a></div>';
+				if ($refundTooltip === '') {
+					print '<div class="inline-block divButAction"><a class="butAction" href="' . $_SERVER["PHP_SELF"] . '?id=' . $object->id . '&action=stancerRefund&token=' . newToken() . '">' . $langs->trans('StancerRefundStart') . '</a></div>';
 				} else {
-					print '<div class="inline-block divButAction"><a class="' . $refundBtnClass . ' classfortooltip" href="#" title="' . dol_escape_htmltag($refundTooltip) . '">' . $langs->trans('StancerRefundStart') . '</a></div>';
+					print '<div class="inline-block divButAction"><a class="butActionRefused classfortooltip" href="#" title="' . dol_escape_htmltag($refundTooltip) . '">' . $langs->trans('StancerRefundStart') . '</a></div>';
 				}
 			}
 		}
