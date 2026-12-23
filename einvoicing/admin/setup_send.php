@@ -157,7 +157,7 @@ if (getDolGlobalString('EINVOICING_PDP') && !getDolGlobalString('EINVOICING_PROT
 if ($action == 'save_extra_untdid') {
 	$untdidCode = strtoupper(GETPOST('untdid_code', 'aZ09'));
 	$untdidText = trim(GETPOST('untdid_text', 'nohtml'));
-	$excludedUntdidCodes = array('PMT', 'PMD', 'AAB');
+	$excludedUntdidCodes = array('PMT', 'PMD', 'AAB', 'ADN');
 
 	if (!einvoicingIsActiveUntdid4451Code($db, $untdidCode, $conf->entity, $excludedUntdidCodes)) {
 		setEventMessages($langs->trans('ErrorFieldRequired', $langs->trans('EINVOICING_UNTDID_CODE')), null, 'errors');
@@ -502,7 +502,7 @@ if (!empty($formSetup->items)) {
 }
 
 if (!getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP')) {
-	$excludedUntdidCodes = array('PMT', 'PMD', 'AAB');
+	$excludedUntdidCodes = array('PMT', 'PMD', 'AAB', 'ADN');
 
 	$extraUntdidCodes = einvoicingGetActiveUntdid4451Codes($db, $langs, $conf->entity, $excludedUntdidCodes);
 
