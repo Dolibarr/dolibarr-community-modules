@@ -2029,6 +2029,12 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			return false;
 		}
 
+		// The buyer's order line number (BT-132) is shown on the lines only when the option is on: off
+		// by default, a constant that does not exist keeps the field hidden.
+		if (!getDolGlobalString('EINVOICING_BUYER_ORDER_LINE_ID')) {
+			return false;
+		}
+
 		return !getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP') || getDolGlobalString('EINVOICING_ONLY_GENERATE');
 	}
 
@@ -2165,7 +2171,7 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 		$sql = 'SELECT lc.lc_status FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lc';
 		$sql .= " WHERE lc.element_type = 'invoice_supplier' AND lc.element_id = f.rowid";
 		$sql .= " AND lc.lc_validation_status = 'Ok'";
-		$sql .= ' ORDER BY lc.rowid DESC LIMIT 1';
+		$sql .= ' ORDER BY lc.' . str_replace(', ', ', lc.', EInvoicing::LIFECYCLE_LATEST_FIRST) . ' LIMIT 1';
 
 		return $sql;
 	}

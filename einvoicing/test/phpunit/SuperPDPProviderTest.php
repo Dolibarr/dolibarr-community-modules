@@ -160,4 +160,38 @@ class SuperPDPProviderTest extends CommonClassTest
 		$this->assertEmpty($rows[$statusFlow]->fk_element_type, 'a flow that created no invoice is not typed as one');
 		$this->assertEmpty($rows[$statusFlow]->fk_element_id);
 	}
+
+	/**
+	 * EU PROXY only swaps the host of the SuperPDP API URLs: paths are kept, and an entry that is not an
+	 * API URL (the public web site, the credentials) is left as it is.
+	 *
+	 * @return	void
+	 */
+	public function testEuProxySwapsOnlyTheApiHost()
+	{
+		$config = array(
+			'provider_url'  => 'https://superpdp.tech/',
+			'prod_auth_url' => 'https://api.superpdp.tech/oauth2/',
+			'test_auth_url' => 'https://api.superpdp.tech/oauth2/',
+			'prod_api_url'  => 'https://api.superpdp.tech/afnor-flow/v1/',
+			'test_api_url'  => 'https://api.superpdp.tech/afnor-flow/v1/',
+			'ap_api_url'    => 'https://api.superpdp.tech/v1.beta/',
+			'prod_afnor_directory_url' => 'https://api.superpdp.tech/afnor-directory/',
+			'test_afnor_directory_url' => 'https://api.superpdp.tech/afnor-directory/',
+			'client_id'     => 'api.superpdp.tech/',
+		);
+
+		$proxied = SuperPDPProvider::applyEuProxy($config);
+
+		$this->assertSame('https://euproxy.superpdp.tech/oauth2/', $proxied['prod_auth_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/oauth2/', $proxied['test_auth_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/afnor-flow/v1/', $proxied['prod_api_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/afnor-flow/v1/', $proxied['test_api_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/v1.beta/', $proxied['ap_api_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/afnor-directory/', $proxied['prod_afnor_directory_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/afnor-directory/', $proxied['test_afnor_directory_url']);
+		$this->assertSame('https://superpdp.tech/', $proxied['provider_url'], 'the public web site is not proxied');
+		$this->assertSame('api.superpdp.tech/', $proxied['client_id'], 'only URL entries are rewritten');
+		$this->assertSame($proxied, SuperPDPProvider::applyEuProxy($proxied), 'applying it twice changes nothing');
+	}
 }

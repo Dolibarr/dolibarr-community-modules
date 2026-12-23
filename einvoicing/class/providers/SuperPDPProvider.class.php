@@ -63,6 +63,23 @@ class SuperPDPProvider extends AbstractPDPProvider
 	const MAX_SYNC_BATCHES = 50;
 
 	/**
+	 * Host of the SuperPDP API.
+	 *
+	 * @const string
+	 */
+	const API_HOST = 'api.superpdp.tech';
+
+	/**
+	 * Host of EU PROXY, a reverse proxy of the SuperPDP API run by SuperPDP outside the perimeter of the
+	 * Plateforme Agréée. The SuperPDP servers refuse any IP address outside the European Union (geographic
+	 * IP filtering required of a Plateforme Agréée); EU PROXY takes traffic from anywhere and serves the
+	 * same paths, so using it is only a host swap. See https://euproxy.superpdp.tech
+	 *
+	 * @const string
+	 */
+	const EUPROXY_HOST = 'euproxy.superpdp.tech';
+
+	/**
 	 * Constructor
 	 *
 	 * Load setup properties and last token.
@@ -108,6 +125,16 @@ class SuperPDPProvider extends AbstractPDPProvider
 			// The provider kind is held by EINVOICING_PDP, not by the client id: the token of a via-partner master is stored under its own prefix.
 			$this->config['dol_prefix'] = dolibarr_get_const($db, 'EINVOICING_PDP', $entitymaster) == 'SUPERPDPViaPartner' ? 'EINVOICING_SUPERPDPVIAPARTNER' : 'EINVOICING_SUPERPDP';
 			$this->config['live'] = $envislive;
+		}
+
+		// A server outside the European Union cannot reach api.superpdp.tech: send every call through EU PROXY.
+		// The setting describes where the server is, so a slave entity also follows the master's choice.
+		$useeuproxy = getDolGlobalInt('EINVOICING_SUPERPDP_EUPROXY');
+		if (!$useeuproxy && isModEnabled('multicompany') && getDolGlobalInt("EINVOICING_MULTICOMPANY_USE_MASTER_SETUP")) {
+			$useeuproxy = (int) dolibarr_get_const($db, 'EINVOICING_SUPERPDP_EUPROXY', getDolGlobalInt("EINVOICING_MULTICOMPANY_USE_MASTER_SETUP"));
+		}
+		if ($useeuproxy) {
+			$this->config = self::applyEuProxy($this->config);
 		}
 
 		// Default mode
@@ -215,8 +242,9 @@ class SuperPDPProvider extends AbstractPDPProvider
 				$urltoshow = $langs->trans("EINVOICING_LINK_CREATE_ACCOUNTVia", getDolGlobalString("EINVOICING_SUPERPDP_VIAPARTNER"));
 
 				if (empty($tokenData['token'])) {
+					// No account created yet: this is a legal requirement in France, so show it as a warning, not as a simple info
 					$this->helpToGetCredentials = str_replace('{s1}', '<br><br><center>' . img_picto('', 'url', 'class="pictofixedwidth"') . '<a href="' . $urltogeneratetoken . '" target="_new">' . $urltoshow . '</a></center>', $this->helpToGetCredentials);
-					$this->helpToGetCredentials = '<div class="formborderx info">' . $this->helpToGetCredentials . '</div>';
+					$this->helpToGetCredentials = '<div class="formborderx warning">' . $this->helpToGetCredentials . '</div>';
 				} else {
 					$this->helpToGetCredentials = '<div class="green greenborder">';
 					$this->helpToGetCredentials .= '<center>';
@@ -369,6 +397,15 @@ class SuperPDPProvider extends AbstractPDPProvider
 				$item->cssClass = 'minwidth500';
 			}
 		}
+
+		// EU PROXY: one switch, not a free URL field. The proxy serves the same paths as the API, so only the
+		// host changes, and a free field would let the client secret and the tokens be sent to any host.
+		// Not prefixed: it says where this server is, whichever SuperPDP mode is used (own account, via partner or proxy instance).
+		$item = $formSetup->newItem('EINVOICING_SUPERPDP_EUPROXY')->setAsYesNo();
+		$item->nameText = $langs->trans('EINVOICING_SUPERPDP_EUPROXY');
+		$item->helpText = $langs->transnoentities('EINVOICING_SUPERPDP_EUPROXY_HELP', self::API_HOST, self::EUPROXY_HOST);
+		$item->defaultFieldValue = '0';
+		$item->cssClass = 'minwidth500';
 
 		// API_KEY
 		//$item = $formSetup->newItem($prefix . 'API_KEY'.(getDolGlobalInt('EINVOICING_LIVE') ? '_PROD' : ''));
@@ -666,6 +703,27 @@ class SuperPDPProvider extends AbstractPDPProvider
 
 		// No refresh token (e.g. Client Credentials grant, which issues none) or refresh failed: re-authenticate.
 		return $this->getAccessToken();
+	}
+
+	/**
+	 * Point the SuperPDP API URLs of a provider configuration at EU PROXY.
+	 *
+	 * Only the host of the API URLs changes, paths are kept. Any other entry (provider_url, credentials...)
+	 * is left as it is.
+	 *
+	 * @param	array<string,mixed>	$config		Provider configuration, as built by the constructor
+	 * @return	array<string,mixed>				The same configuration, its API URLs on EU PROXY
+	 */
+	public static function applyEuProxy($config)
+	{
+		$urlkeys = array('prod_auth_url', 'test_auth_url', 'prod_api_url', 'test_api_url', 'ap_api_url', 'prod_afnor_directory_url', 'test_afnor_directory_url');
+		foreach ($urlkeys as $key) {
+			if (!empty($config[$key]) && is_string($config[$key])) {
+				$config[$key] = str_replace('://'.self::API_HOST.'/', '://'.self::EUPROXY_HOST.'/', $config[$key]);
+			}
+		}
+
+		return $config;
 	}
 
 	/**
