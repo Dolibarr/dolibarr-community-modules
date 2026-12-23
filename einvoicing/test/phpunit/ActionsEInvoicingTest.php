@@ -219,10 +219,10 @@ class ActionsEInvoicingTest extends CommonClassTest
 			$conf->global->$name = $value;
 		}
 		$elementId = 999912650;	// No real invoice uses it
-		$cleanup = "DELETE FROM " . $db->prefix() . "einvoicing_extlinks WHERE element_id = " . $elementId;
+		$sqlCleanup = "DELETE FROM " . $db->prefix() . "einvoicing_extlinks WHERE element_id = " . ((int) $elementId);
 
 		try {
-			$db->query($cleanup);
+			$db->query($sqlCleanup);
 			$einvoicing = new EInvoicing($db);
 			$einvoicing->insertOrUpdateExtLink($elementId, 'facture', 'i_1265', EInvoicing::STATUS_AWAITING_VALIDATION, 'TEST-1265-0001');
 
@@ -244,7 +244,7 @@ class ActionsEInvoicingTest extends CommonClassTest
 			$this->assertSame(0, $res);
 			$this->assertSame(array(), array_merge((array) $hooks->errors, (array) $hooks->warnings), 'nothing is generated for a transmitted invoice');
 		} finally {
-			$db->query($cleanup);
+			$db->query($sqlCleanup);
 			foreach ($saved as $name => $value) {
 				if ($value === null) {
 					unset($conf->global->$name);
