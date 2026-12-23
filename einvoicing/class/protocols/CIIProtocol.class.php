@@ -1729,7 +1729,7 @@ class CIIProtocol extends AbstractProtocol
 			}
 
 			// Set import_key
-			$sql = 'UPDATE ' . MAIN_DB_PREFIX . "facture_fourn SET import_key = '" . $db->escape($supplierInvoice->import_key) . "'";
+			$sql = 'UPDATE ' . MAIN_DB_PREFIX . "facture_fourn SET import_key = '" . $db->escape((string) $supplierInvoice->import_key) . "'";
 			$sql .= " WHERE rowid = " . ((int) $supplierInvoiceId);
 			$db->query($sql);
 
