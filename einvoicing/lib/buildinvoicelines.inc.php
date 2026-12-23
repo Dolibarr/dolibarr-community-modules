@@ -1225,7 +1225,7 @@ $invoiceData = [
 
 	'sellerGlobalIds'           => $sellerGlobalIds,
 	'sellerChorusSiret'         => $sellerChorusSiret,
-	// BT-31 or BT-32, whichever the VAT regime of the seller calls for - see
+	// BT-31 and/or BT-32 as the VAT regime of the seller and the buyer country call for - see
 	// einvoicingSellerTaxRegistrations(). A seller that does not charge VAT must still identify itself,
 	// or every exempt line trips BR-E-02 (issue #560).
 	'sellerTaxRegistations'     => $sellerTaxRegistrations,
