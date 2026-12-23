@@ -1798,7 +1798,7 @@ trait CommonProtocol
 				$productId = $product->id;
 
 				// Set import_key
-				$sql = "UPDATE " . MAIN_DB_PREFIX . "product SET import_key = '" . $db->escape($product->import_key) . "'";
+				$sql = "UPDATE " . MAIN_DB_PREFIX . "product SET import_key = '" . $db->escape((string) $product->import_key) . "'";
 				$sql .= " WHERE rowid = " . ((int) $productId);
 				$db->query($sql);
 
