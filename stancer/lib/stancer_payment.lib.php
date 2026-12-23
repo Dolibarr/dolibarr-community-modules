@@ -1247,7 +1247,7 @@ function stancerCardstartPayWithRedirect($object, $parameters, $forceAmount = nu
 			dol_syslog("stancer card Stancer_payments ok, prepare redirect to $url", LOG_DEBUG);
 
 			$stc = new Stancer($db);
-			$stc->createEvent($object, "stancer_cb_start", $langs->trans("StancerPayCB"), $langs->trans("StancerPayWithRedirectStarted", price($amountToPay/100, 1, $langs, 1, -1, -1, $conf->currency)));
+			$stc->createEvent($object, "stancer_cb_start", $langs->trans("StancerPayCB"), $langs->trans("StancerPayWithRedirectStarted", price($amountToPay / 100, 1, $langs, 1, -1, -1, $conf->currency)));
 
 			// Send confirmation email
 			if ($sendMailToCustomer && !empty($customerEmail)) {
@@ -1371,7 +1371,7 @@ function stancerPrintPaymentError($object, $apiError = '')
  * @return  int      code
  *          0 == ok
  *          2 == delais mail d'info SEPA envoyé
- *   le reste == erreur
+ *   the rest == error
  */
 function stancerSEPAstartPay($object, $userMessage = true, $companypaymentmodeid = 0, $force = 0)
 {
@@ -1409,7 +1409,7 @@ function stancerSEPAstartPay($object, $userMessage = true, $companypaymentmodeid
 		$amountToPay = StancerApi::toCents(price2num($object->total_ttc ?? $object->amount, 'MT'));
 	}
 
-	//limite hard de stancer = 50cents
+	//hard limit of stancer = 50cents
 	if ($amountToPay < 50) {
 		dol_syslog("stancerSEPAstartPay error: amount " . $amountToPay . " cents is under the 50 cents Stancer minimum for " . $object->ref, LOG_ERR);
 		if ($userMessage) {
@@ -1418,7 +1418,7 @@ function stancerSEPAstartPay($object, $userMessage = true, $companypaymentmodeid
 		return -10;
 	}
 
-	//Gestion de la limite du montant maximum
+	//Management of the maximum amount limit
 	if (getDolGlobalString('STANCER_SWITCH_SEPA_AMOUNT', '') != '' && getDolGlobalString('STANCER_SWITCH_SEPA_AMOUNT_MAX', '') != '') {
 		if ($amountToPay > StancerApi::toCents(getDolGlobalString('STANCER_SWITCH_SEPA_AMOUNT_MAX', ''))) {
 			dol_syslog("stancerSEPAstartPay amount to pay is over STANCER_SWITCH_SEPA_AMOUNT_MAX", LOG_DEBUG);
@@ -1439,7 +1439,7 @@ function stancerSEPAstartPay($object, $userMessage = true, $companypaymentmodeid
 	$datefacture = $object->date;
 	$datelim = $object->date_lim_reglement;
 
-	//TODO : update automatique de la date limite de reglement sur la facture par rapport au delais obligatoire SEPA ?
+	//TODO: automatic update of the payment due date on the invoice relative to the mandatory SEPA deadline?
 	if (getDolGlobalString('STANCER_DELAY_SEPA_UPDATE_INVOICES') && (($datefacture + $delay) > $datelim)) {
 		$object->date_lim_reglement = $datefacture + $delay;
 		$object->update($user, 1);
@@ -1500,7 +1500,7 @@ function stancerSEPAstartPay($object, $userMessage = true, $companypaymentmodeid
 		$stc->createEvent($object, "stancer_sepa_start", $langs->trans("StancerPaySEPA"), $message);
 
 		if ($userMessage) {
-			setEventMessages($langs->trans("ErrorStancer") . " (17) " . $message, [],  'errors');
+			setEventMessages($langs->trans("ErrorStancer") . " (17) " . $message, [], 'errors');
 		}
 		return -8;
 	}
@@ -1629,7 +1629,7 @@ function stancerSEPAstartPay($object, $userMessage = true, $companypaymentmodeid
 			$stc->createEvent($object, "stancer_sepa_start", $langs->trans("StancerPaySEPA"), $message);
 
 			if ($userMessage) {
-				setEventMessages($langs->trans("ErrorStancer") . " (15) " . $message, [],  'errors');
+				setEventMessages($langs->trans("ErrorStancer") . " (15) " . $message, [], 'errors');
 			}
 			if ($userMessage != true && getDolGlobalString('STANCER_AUTO_MAIL_INVOICES_ERROR')) {
 				stancerSendInvoiceMailModele(getDolGlobalString('STANCER_AUTO_MAIL_INVOICES_ERROR', ''), $object, 'BILL_SEPAERROR_SENTBYMAIL', 1);
@@ -2004,7 +2004,7 @@ function stancerSEPAstartPayGrouped(array $invoices, $companypaymentmodeid, $use
  * @return  int|null code
  *          0 == ok
  *          2 == delais mail d'info SEPA envoyé
- *   le reste == erreur
+ *   the rest == error
  *       null == a Stancer payment already exists for that invoice, nothing was started
  */
 function stancerCBstartPay($object, $userMessage = true, $companypaymentmodeid = 0, $force = 0)
@@ -2029,7 +2029,7 @@ function stancerCBstartPay($object, $userMessage = true, $companypaymentmodeid =
 		if ($object->mode_reglement_code != 'CB') {
 			$message = $langs->trans('StancerErrPaymentModeNotCard');
 			if ($userMessage) {
-				setEventMessages($langs->trans("ErrorStancer") . " (18) " . $message, [],  'errors');
+				setEventMessages($langs->trans("ErrorStancer") . " (18) " . $message, [], 'errors');
 			}
 			dol_syslog("stancerCBstartPay payment mode is not CB", LOG_DEBUG);
 			return -4;
@@ -2067,7 +2067,7 @@ function stancerCBstartPay($object, $userMessage = true, $companypaymentmodeid =
 		dol_syslog("stancerCBstartPay pay CB error, CompanyPaymentModeStancer does not exists", LOG_ERR);
 		$message = $langs->trans("StancerCBisNotConfiguredForThatCustomer", $societe->name);
 		if ($userMessage) {
-			setEventMessages($langs->trans("ErrorStancer") . " (23) " . $message, [],  'errors');
+			setEventMessages($langs->trans("ErrorStancer") . " (23) " . $message, [], 'errors');
 		}
 		return -7;
 	}
@@ -2119,7 +2119,7 @@ function stancerCBstartPay($object, $userMessage = true, $companypaymentmodeid =
 						$url = "<a href='" . dol_buildpath("/stancer/stancer_payments_list.php", 2) . "?search_stancer_id=" . $val->stancer_id . "&token=" . newToken() . "'>";
 						$message = $langs->transnoentitiesnoconv("StancerCBalreadyInProgress", $url, '</a>');
 						if ($userMessage) {
-							setEventMessages($langs->trans("ErrorStancer") . " (19) " . $message, [],  'errors');
+							setEventMessages($langs->trans("ErrorStancer") . " (19) " . $message, [], 'errors');
 						}
 						return;
 					}
@@ -2136,7 +2136,7 @@ function stancerCBstartPay($object, $userMessage = true, $companypaymentmodeid =
 			$url = "<a href='" . dol_buildpath("/stancer/stancer_payments_list.php", 2) . "?search_stancer_id=" . $sp->stancer_id . "&token=" . newToken() . "'>";
 			$message = $langs->transnoentitiesnoconv("StancerCBalreadyInProgress", $url, '</a>');
 			if ($userMessage) {
-				setEventMessages($langs->trans("ErrorStancer") . " (20) " . $message, [],  'errors');
+				setEventMessages($langs->trans("ErrorStancer") . " (20) " . $message, [], 'errors');
 			}
 			return;
 		}
@@ -2234,7 +2234,7 @@ function stancerCBstartPay($object, $userMessage = true, $companypaymentmodeid =
 
 			dol_syslog("stancerCBstartPay " . $message, LOG_DEBUG);
 			if ($userMessage) {
-				setEventMessages($langs->trans("Stancer") . " " . $message, [],  'mesgs');
+				setEventMessages($langs->trans("Stancer") . " " . $message, [], 'mesgs');
 			}
 			//Pas interactif + config mail
 			if ($userMessage != true && getDolGlobalString('STANCER_AUTO_MAIL_INVOICES_CB')) {
@@ -2244,7 +2244,7 @@ function stancerCBstartPay($object, $userMessage = true, $companypaymentmodeid =
 		} else {
 			$message = $langs->trans('StancerErrCard');
 			if ($userMessage) {
-				setEventMessages($langs->trans("ErrorStancer") . " (21) " . $message, [],  'errors');
+				setEventMessages($langs->trans("ErrorStancer") . " (21) " . $message, [], 'errors');
 			}
 			dol_syslog("stancerCBstartPay: local Stancer_payments row not created (" . $res . "): " . $sp->error, LOG_ERR);
 			if ($userMessage != true && getDolGlobalString('STANCER_AUTO_MAIL_INVOICES_ERROR')) {
@@ -2262,7 +2262,7 @@ function stancerCBstartPay($object, $userMessage = true, $companypaymentmodeid =
 		$stc->createEvent($object, "stancer_cb_start", $langs->trans("StancerPayCB"), $message);
 
 		if ($userMessage) {
-			setEventMessages($langs->trans("ErrorStancer") . " (22) " . $message, [],  'errors');
+			setEventMessages($langs->trans("ErrorStancer") . " (22) " . $message, [], 'errors');
 		}
 	}
 	return $returnCode;
@@ -2408,7 +2408,7 @@ function stancerMakeTAG($object, $addUnique = false)
 	}
 
 	dol_syslog("stancerMakeTAG check is more than one payment for that invoice");
-	//facture peut-être payée en plusieurs fois ? pour savoir ça il suffit de demander combien il reste à payer
+	//Invoice can be paid in several times? To know that, just ask how much remains to be paid
 	if ($object->element == 'facture') {
 		$numPaiement = 0;
 		$totalpaye = $object->getSommePaiement();
@@ -2419,7 +2419,7 @@ function stancerMakeTAG($object, $addUnique = false)
 			dol_syslog("stancerMakeTAG invoice non full paid, add SEQ tag");
 			$list = $object->getListOfPayments();
 			$numPaiement = count($list);
-			// print "<p>FACTURE : $ref reste à payer $resteapayer num=$numPaiement</p>";
+			// print "<p>INVOICE: $ref remaining to pay $resteapayer num=$numPaiement</p>";
 		}
 		if ($numPaiement > 0 && (strpos($tag, 'SEQ=') === false)) {
 			$tag .= '.SEQ=' . $numPaiement;
@@ -2704,7 +2704,7 @@ function stancerFakeStripeModuleEnable()
 	}
 
 	$conf->stripe->enabled = true;
-	$conf->modules['stripe'] = $conf->stripe;
+	$conf->modules['stripe'] = 'modStripe';
 }
 
 
@@ -2763,7 +2763,7 @@ function stancerRegeneratePDFifNeeded(CommonObject $object)
 
 	$file = '';
 	if (is_object($object)) {
-		$objectdiroutput = $conf->facture->dir_output;
+		$objectdiroutput = $conf->invoice->dir_output;
 		$fileparams = dol_most_recent_file($objectdiroutput . '/' . $object->ref, preg_quote((string) $object->ref, '/') . '.*.pdf');
 		if (empty($fileparams['fullname'])) {
 			$result = $object->generateDocument($object->model_pdf, $langs);
