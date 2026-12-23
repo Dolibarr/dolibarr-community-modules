@@ -1440,3 +1440,6 @@ EInvoicingUntdid4451TRR=Requested tariff
 EInvoicingUntdid4451TXD=Tax declaration
 EInvoicingUntdid4451WHI=Warehouse instruction/information
 EInvoicingUntdid4451ZZZ=Mutually defined
+
+EINVOICING_SUPPLIER_SEARCH_BY_SALE_REF=Search products by sale reference when synchronizing supplier invoices
+EINVOICING_SUPPLIER_SEARCH_BY_SALE_REF_HELP=When importing a supplier invoice, if the product reference sent by the supplier (SellerAssignedID, BT-155) matches the internal reference of a Dolibarr product (product.ref), enabling this option allows the product to be found. Useful when both parties use the same reference code.

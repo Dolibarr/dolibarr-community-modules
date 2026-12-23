@@ -1524,6 +1524,24 @@ trait CommonProtocol
 		// Global ID (prodglobalid + prodglobalidtype) and prodglobalidtype = '0160' search by barcode
 		// TODO
 
+		// Search by sale reference (product.ref) using prodsellerid when option is enabled.
+		// Useful when the supplier sends their SellerAssignedID (BT-155) equal to the buyer's internal
+		// product reference (product.ref), i.e. both parties use the same reference code.
+		if (getDolGlobalInt('EINVOICING_SUPPLIER_SEARCH_BY_SALE_REF')
+			&& trim((string) ($lineData['prodsellerid'] ?? '')) !== ''
+			&& $lineData['prodsellerid'] !== '0000') {
+			$sql = "SELECT rowid FROM " . MAIN_DB_PREFIX . "product";
+			$sql .= " WHERE ref = '" . $db->escape($lineData['prodsellerid']) . "'";
+			$sql .= " AND entity IN (" . getEntity('product') . ")";
+			$sql .= " LIMIT 1";
+			$resql = $db->query($sql);
+			if ($resql && $db->num_rows($resql) > 0) {
+				$obj = $db->fetch_object($resql);
+				dol_syslog(__METHOD__ . ' Found product by prodsellerid matching sale ref: ' . $obj->rowid);
+				return array('res' => $obj->rowid, 'message' => 'Product found by prodsellerid matching sale ref');
+			}
+		}
+
 		// if Buyer Reference (prodbuyerid) is available search prodbuyerid = internal product reference
 		// A reference is a string, so its emptiness is tested on the string: empty() also answers true on '0'.
 		if (trim((string) ($lineData['prodbuyerid'] ?? '')) !== '') {

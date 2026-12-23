@@ -233,6 +233,14 @@ if (!einvoicingReceptionDisabled()) {			// If sync AP to DOLI is not disabled or
 	$item->defaultFieldValue = '';
 	$item->cssClass = 'minwidth500';
 
+	// Setup conf to search products by sale reference (product.ref) when matching supplier invoice lines.
+	// Off by default: only useful when the supplier sends their own ref (BT-155) equal to the buyer's
+	// internal product reference (product.ref).
+	$item = $formSetup->newItem('EINVOICING_SUPPLIER_SEARCH_BY_SALE_REF')->setAsYesNo();
+	$item->helpText = $langs->transnoentities('EINVOICING_SUPPLIER_SEARCH_BY_SALE_REF_HELP');
+	$item->defaultFieldValue = '0';
+	$item->cssClass = 'minwidth500';
+
 	// Setup conf to match a vendor product reference written with separators other than the recorded one.
 	// Off by default: the comparison ignores separators, so it is an approximation.
 	$item = $formSetup->newItem('EINVOICING_PRODUCTS_MATCH_CANONICAL_REF')->setAsYesNo();
