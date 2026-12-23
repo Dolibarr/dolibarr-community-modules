@@ -1739,7 +1739,7 @@ class EInvoicing
 						!$this->_isRegistryValueMasked($townApiRaw)
 						&& !empty($townApi) && !empty($townDolibarr) && $townApi !== $townDolibarr
 					) {
-						$warnings[] = $langs->trans("FxCheckWarnTownMismatch", $thirdparty->town, $matchedCompany['siege']['libelle_commune']);
+						$warnings[] = $langs->trans("FxCheckWarnTownMismatch", (string) $thirdparty->town, $matchedCompany['siege']['libelle_commune']);
 					}
 				}
 			}
