@@ -742,6 +742,38 @@ class ImportVatCalculationModeTest extends CommonClassTest
 	}
 
 	/**
+	 * A BT-114 that BT-115 denies, the payable owing BT-112 exactly, is not carried: seen on a credit note
+	 * whose issuer copied BT-112 into BT-114, which doubled the credit note on import.
+	 *
+	 * @return void
+	 */
+	public function testARoundingDeniedByThePayableIsDropped()
+	{
+		global $db;
+
+		$denied = $this->roundingHeader(25.48);
+		$denied['duePayableAmount'] = 25.48;
+		$this->assertEquals(0.0, SupplierInvoiceHelper::documentRoundingAmount($denied), 'BT-115 owes BT-112 unrounded');
+		$this->assertEquals(25.48, SupplierInvoiceHelper::announcedTotalTtc($denied), 'the invoice totals BT-112, not twice it');
+		$this->assertEquals(self::ROUNDING_LINE_AMOUNT, SupplierInvoiceHelper::announcedTotalHt($denied), 'BT-109 alone');
+
+		$method = new ReflectionMethod(CIIProtocol::class, 'buildRoundingLine');
+		$method->setAccessible(true);
+		$this->assertNull($method->invokeArgs(new CIIProtocol($db), array($denied)), 'no rounding line');
+
+		// BT-113 is added back to BT-115 before it is confronted with BT-112
+		$prepaid = $denied;
+		$prepaid['totalPrepaidAmount'] = 10.0;
+		$prepaid['duePayableAmount'] = 15.48;
+		$this->assertEquals(0.0, SupplierInvoiceHelper::documentRoundingAmount($prepaid), 'the deposit does not hide the denial');
+
+		// A payable that answers neither BT-112 nor BT-112 + BT-114 settles nothing: BT-114 is kept as sent
+		$unsettled = $this->roundingHeader(-0.01);
+		$unsettled['duePayableAmount'] = 0.0;
+		$this->assertEquals(-0.01, SupplierInvoiceHelper::documentRoundingAmount($unsettled));
+	}
+
+	/**
 	 * The document of the report, anonymised and kept as a fixture, read end to end.
 	 *
 	 * Parsing first: what the guards read has to be what the document carries, or the rest of this
