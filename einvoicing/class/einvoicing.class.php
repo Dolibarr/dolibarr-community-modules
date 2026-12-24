@@ -101,6 +101,7 @@ class EInvoicing
 
 	const STATUS_ERROR               = 25;		// Unknown error, should not happe
 
+	const STATUS_SELF_BILLED         = 97;		// Never sync: a self-billed invoice, issued by the customer on our behalf (issue #1080)
 	const STATUS_IGNORE_2            = 98;		// Never sync (for another reason than ereporting, not used yet)
 	const STATUS_IGNORE              = 99;		// Never sync (will be processed by ereporting)
 
@@ -112,7 +113,8 @@ class EInvoicing
 	 */
 	const STATUS_IGNORE_CODES = [
 		self::STATUS_IGNORE,
-		self::STATUS_IGNORE_2
+		self::STATUS_IGNORE_2,
+		self::STATUS_SELF_BILLED
 	];
 
 	/**
@@ -240,6 +242,7 @@ class EInvoicing
 		self::STATUS_UNKNOWN             => 'EInvStatusUnknown',
 		self::STATUS_IGNORE              => 'EInvStatusDoNotSync',		// To exclude invoice from einvoice sync (ereporting)
 		//self::STATUS_IGNORE_2            => 'EInvStatusDoNotSync2',		// To exclude invoice from einvoice sync (for other reason, not used yet)
+		self::STATUS_SELF_BILLED         => 'EInvStatusSelfBilled',		// Already issued by the customer (self-billing), never sent
 		self::STATUS_NOT_GENERATED       => 'EInvStatusNotGenerated',
 		self::STATUS_GENERATED           => 'EInvStatusGenerated',
 		self::STATUS_AWAITING_VALIDATION => 'EInvStatusAwaitingValidation',
@@ -291,6 +294,7 @@ class EInvoicing
 		self::STATUS_REJECTED            => 'status8',
 		self::STATUS_ERROR               => 'status8',
 		self::STATUS_IGNORE              => 'status5',		// Out of scope
+		self::STATUS_SELF_BILLED         => 'status5',		// Out of what this Dolibarr sends: the customer issued it
 	];
 
 
@@ -1162,6 +1166,9 @@ class EInvoicing
 			// @phpstan-ignore unset.offset
 			unset($options[self::STATUS_IGNORE_2]);
 			unset($options[self::STATUS_NOT_GENERATED]);
+		}
+		if ($onlyPdpStatuses || $onlySendable || $onlyCreate) {
+			unset($options[self::STATUS_SELF_BILLED]);		// Set by the import of a self-billed document only
 		}
 		if ($onlyPdpStatuses || $onlySendable || $onlyCreate) {
 			unset($options[self::STATUS_GENERATED]);
@@ -2083,8 +2090,12 @@ class EInvoicing
 
 		// For STATUS_IGNORE invoices (in view mode), replace operational fields with a single
 		// explanatory line. The status field above stays editable so the user can override manually.
-		if ($action != 'create' && (int) ($currentStatusInfo['code'] ?? 0) === self::STATUS_IGNORE) {
-			$reason = $this->getIgnoreReason($object) ?? $langs->trans('EInvoiceIgnoreReasonUserChoice');
+		if ($action != 'create' && in_array((int) ($currentStatusInfo['code'] ?? 0), array(self::STATUS_IGNORE, self::STATUS_SELF_BILLED), true)) {
+			if ((int) $currentStatusInfo['code'] === self::STATUS_SELF_BILLED) {
+				$reason = $langs->trans('EInvoiceIgnoreReasonSelfBilled');
+			} else {
+				$reason = $this->getIgnoreReason($object) ?? $langs->trans('EInvoiceIgnoreReasonUserChoice');
+			}
 			$resprints .= '<tr class="treinvoicing_collapseseparator">';
 			$resprints .= '<td>' . $form->textwithpicto($langs->trans('EInvoiceIgnoreReasonLabel'), $langs->transnoentitiesnoconv('EInvoiceIgnoreReasonLabelHelp')) . '</td>';
 			$resprints .= '<td>' . dol_escape_htmltag((string) $reason) . '</td>';
@@ -3281,7 +3292,7 @@ class EInvoicing
 						$tmpstatus['ap_precheck_status'] = $obj->ap_precheck_status ?? '';
 						$tmpstatus['ap_precheck_result'] = $obj->ap_precheck_result ?? '';
 
-						if (!in_array((int) $obj->syncstatus, array(self::STATUS_UNKNOWN, self::STATUS_IGNORE, self::STATUS_IGNORE_2, self::STATUS_NOT_GENERATED, self::STATUS_GENERATED))) {
+						if (!in_array((int) $obj->syncstatus, array(self::STATUS_UNKNOWN, self::STATUS_IGNORE, self::STATUS_IGNORE_2, self::STATUS_SELF_BILLED, self::STATUS_NOT_GENERATED, self::STATUS_GENERATED))) {
 							$tmpstatus['transmitted'] = 1;
 						} else {
 							$tmpstatus['transmitted'] = 0;
@@ -3304,7 +3315,7 @@ class EInvoicing
 				$tmpstatus['override_routing_id'] = $obj->override_routing_id ?? '';
 				$tmpstatus['ap_precheck_status'] = $obj->ap_precheck_status ?? '';
 				$tmpstatus['ap_precheck_result'] = $obj->ap_precheck_result ?? '';
-				if (!in_array((int) $obj->syncstatus, array(self::STATUS_UNKNOWN, self::STATUS_IGNORE, self::STATUS_IGNORE_2, self::STATUS_NOT_GENERATED, self::STATUS_GENERATED))) {
+				if (!in_array((int) $obj->syncstatus, array(self::STATUS_UNKNOWN, self::STATUS_IGNORE, self::STATUS_IGNORE_2, self::STATUS_SELF_BILLED, self::STATUS_NOT_GENERATED, self::STATUS_GENERATED))) {
 					$tmpstatus['transmitted'] = 1;
 				} else {
 					$tmpstatus['transmitted'] = 0;
