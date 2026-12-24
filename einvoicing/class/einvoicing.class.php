@@ -1007,6 +1007,30 @@ class EInvoicing
 	}
 
 	/**
+	 * Get the path of the Factur-X file of an invoice.
+	 *
+	 * It is <ref>_facturx.pdf, or <ref>.pdf when it was generated with EINVOICING_FACTURX_REPLACE_PDF on.
+	 * The answer depends on the files and not on the option, so an invoice generated before the option was
+	 * changed is still found. <ref>.pdf is also the name of the plain PDF of the core: it is returned only
+	 * if it really embeds a file, so a plain PDF is never announced nor sent as an e-invoice.
+	 *
+	 * @param 	string 	$filedir 	Directory of the invoice.
+	 * @param 	string 	$filename 	Sanitized reference of the invoice.
+	 * @return 	string				Full path of the Factur-X file. The file may not exist.
+	 */
+	public static function getFacturxFilePath($filedir, $filename)
+	{
+		$pathfacturx = $filedir . '/' . $filename . '_facturx.pdf';
+		$pathpdf = $filedir . '/' . $filename . '.pdf';
+
+		if (!is_readable($pathfacturx) && is_readable($pathpdf) && preg_match('#/Type\s*/EmbeddedFile\b#', (string) file_get_contents($pathpdf))) {
+			return $pathpdf;
+		}
+
+		return $pathfacturx;
+	}
+
+	/**
 	 * Get the path of the e-invoice file for a given invoice reference.
 	 *
 	 * @param 	?string 	$invoiceRef 	The reference of the invoice.
@@ -1020,7 +1044,7 @@ class EInvoicing
 		$filedir = $conf->invoice->multidir_output[$conf->entity] . '/' . dol_sanitizeFileName($invoiceRef);
 		$einvoicefilepath = '';
 		if (getDolGlobalString('EINVOICING_PROTOCOL') == 'FACTURX') {
-			$einvoicefilepath = $filedir . '/' . $filename . '_facturx.pdf';
+			$einvoicefilepath = self::getFacturxFilePath($filedir, $filename);
 		} elseif (getDolGlobalString('EINVOICING_PROTOCOL') == 'CII') {
 			$einvoicefilepath = $filedir . '/' . $filename . '_cii.xml';
 		}

@@ -203,6 +203,14 @@ if (!getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP')) {
 	$item->cssClass = 'minwidth500';
 	$item->fieldParams['trClass'] = 'advancedoption';
 
+	// Keep the Factur-X as the only PDF of the invoice, instead of adding it beside the plain PDF
+	if (getDolGlobalString('EINVOICING_PROTOCOL') == 'FACTURX') {
+		$item = $formSetup->newItem('EINVOICING_FACTURX_REPLACE_PDF')->setAsYesNo();
+		$item->helpText = $langs->transnoentities('EINVOICING_FACTURX_REPLACE_PDF_HELP');
+		$item->defaultFieldValue = '0';
+		$item->cssClass = 'minwidth500';
+	}
+
 	// Setup conf to choose use of auto generation or not of products
 	$item = $formSetup->newItem('EINVOICING_EINVOICE_IN_REAL_TIME')->setAsYesNo();
 	$item->helpText = $langs->transnoentities('EINVOICING_EINVOICE_IN_REAL_TIME');

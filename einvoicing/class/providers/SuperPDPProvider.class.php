@@ -1196,6 +1196,9 @@ class SuperPDPProvider extends AbstractPDPProvider
 				$flowSyntax = 'Factur-X';
 		}
 		$invoice_path = $filedir . '/' . $filename . $suffix;
+		if ($suffix == '_facturx.pdf') {
+			$invoice_path = EInvoicing::getFacturxFilePath($filedir, $filename);
+		}
 
 		if (!file_exists($invoice_path)) {
 			$this->errors[] = "Electronic Invoice file not found";

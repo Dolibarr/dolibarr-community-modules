@@ -35,6 +35,7 @@ if (!file_exists($dolibarrHtdocs . '/master.inc.php')) {
 }
 
 require_once $dolibarrHtdocs . '/master.inc.php';
+require_once DOL_DOCUMENT_ROOT . '/core/lib/files.lib.php';
 dol_include_once('einvoicing/class/einvoicing.class.php');
 require_once __DIR__ . '/CommonClassTestCompat.inc.php';
 
@@ -159,5 +160,34 @@ class EInvoicingTest extends CommonClassTest
 			$conf->global->MAIN_MODULE_EXPEDITION = $saved[0];
 			$conf->global->MAIN_MODULE_COMMANDE = $saved[1];
 		}
+	}
+
+	/**
+	 * The Factur-X is found under its two names, and a plain PDF is never taken for one.
+	 *
+	 * @return void
+	 */
+	public function testFacturxFileIsFoundUnderItsTwoNames()
+	{
+		global $conf;
+
+		$dir = $conf->einvoicing->dir_temp . '/facturxpath' . getmypid();
+		dol_mkdir($dir);
+		$plain = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n";
+		$facturx = $plain . "2 0 obj\n<< /Type /EmbeddedFile >>\nendobj\n";
+
+		$none = EInvoicing::getFacturxFilePath($dir, 'FA1');
+		file_put_contents($dir . '/FA1.pdf', $plain);
+		$plainonly = EInvoicing::getFacturxFilePath($dir, 'FA1');
+		file_put_contents($dir . '/FA1.pdf', $facturx);
+		$replaced = EInvoicing::getFacturxFilePath($dir, 'FA1');
+		file_put_contents($dir . '/FA1_facturx.pdf', $facturx);
+		$both = EInvoicing::getFacturxFilePath($dir, 'FA1');
+		dol_delete_dir_recursive($dir);
+
+		$this->assertSame($dir . '/FA1_facturx.pdf', $none);
+		$this->assertSame($dir . '/FA1_facturx.pdf', $plainonly, 'A plain PDF is not an e-invoice');
+		$this->assertSame($dir . '/FA1.pdf', $replaced);
+		$this->assertSame($dir . '/FA1_facturx.pdf', $both);
 	}
 }

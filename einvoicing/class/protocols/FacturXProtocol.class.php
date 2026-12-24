@@ -315,6 +315,23 @@ class FacturXProtocol extends CIIProtocol
 		// Whichever merger ran, do not hand over a file that only looks like a Factur-X one.
 		$this->checkFacturxStructure($pathfacturxpdf);
 
+		// Option: keep one single PDF per invoice, the Factur-X, under the usual name <ref>.pdf. Done once the
+		// Factur-X is complete, so that a failed generation leaves the plain PDF untouched.
+		if (getDolGlobalInt('EINVOICING_FACTURX_REPLACE_PDF')) {
+			$pathfinalpdf = $filedir . '/' . $filename . '.' . self::INVOICE_FILE_EXTENSION;
+			if (dol_move($pathfacturxpdf, $pathfinalpdf)) {
+				$pathfacturxpdf = $pathfinalpdf;
+				// The rendition of an ODT is <ref>_<template>.pdf. Compare the names and not the paths: both files are in
+				// the same directory, but $filedir ends with a '/' so the same file can be written with '//'.
+				if ($fromodt && basename($orig_pdf) != basename($pathfinalpdf)) {
+					dol_delete_file($orig_pdf, 0, 1);
+					$orig_pdf = $pathfinalpdf;
+				}
+			} else {
+				dol_syslog(get_class($this) . '::generateInvoice failed to rename ' . $pathfacturxpdf . ' into ' . $pathfinalpdf, LOG_WARNING, 0, '_einvoicing');
+			}
+		}
+
 
 		// Clean up the temporary XML file
 		if (file_exists($xmlfile) && !getDolGlobalString('EINVOICING_DEBUG_MODE')) {
