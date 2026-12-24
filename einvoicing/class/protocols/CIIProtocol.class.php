@@ -1506,6 +1506,7 @@ class CIIProtocol extends AbstractProtocol
 		// A vendor billed on a subscription already has a recurring template holding the settings the
 		// operator chose once. Taken before create() so the invoice is written with them (issue #997).
 		$recurringTemplate = $this->_attachSupplierInvoiceToRecurringTemplate($supplierInvoice, (int) $socId, $return_messages);
+		$this->applyVendorBankAccount($supplierInvoice, $supplier);
 
 		$remise_already_used_line_level_ids = array();
 		$supplierPriceEntries = array(); // Collect product/price data to create supplier prices after invoice creation
@@ -5974,10 +5975,26 @@ class CIIProtocol extends AbstractProtocol
 	}
 
 	/**
+	 * Give an imported supplier invoice the bank account of its vendor card, when it has none yet.
+	 *
+	 * The creation form of the core preloads it the same way; a recurring template keeps priority.
+	 *
+	 * @param	FactureFournisseur	$invoice	Supplier invoice, not stored yet or draft being rebuilt
+	 * @param	Societe				$vendor		Vendor of the invoice, loaded
+	 * @return	void
+	 */
+	protected function applyVendorBankAccount(FactureFournisseur $invoice, Societe $vendor)
+	{
+		if (empty($invoice->fk_account) && !empty($vendor->fk_account)) {
+			$invoice->fk_account = (int) $vendor->fk_account;
+		}
+	}
+
+	/**
 	 * Write the header an import has just read onto the draft it rebuilds.
 	 *
-	 * FactureFournisseur::update() leaves out the currency, and the payment method on Dolibarr 20, so
-	 * the two are written by the setters of the core.
+	 * FactureFournisseur::update() leaves out the currency, the bank account, and the payment method on
+	 * Dolibarr 20, so they are written by the setters of the core.
 	 *
 	 * @param	FactureFournisseur	$invoice	Draft, carrying the header of the document
 	 * @return	int								Id of the invoice, -1 on error with $invoice->error set
@@ -5990,6 +6007,9 @@ class CIIProtocol extends AbstractProtocol
 			return -1;
 		}
 		if (!empty($invoice->mode_reglement_id) && $invoice->setPaymentMethods((int) $invoice->mode_reglement_id) < 0) {
+			return -1;
+		}
+		if (!empty($invoice->fk_account) && $invoice->setBankAccount((int) $invoice->fk_account, 1, $user) < 0) {
 			return -1;
 		}
 
