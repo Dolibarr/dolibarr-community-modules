@@ -1918,7 +1918,9 @@ class CIIProtocol extends AbstractProtocol
 				// Collect supplier price data to be created after invoice is saved.
 				// Not for a default routing product: it is a catch-all, so gluing the vendor reference of
 				// the line onto it would make every next invoice match it instead of the real product.
-				if ($productId > 0 && $productMatchType != 'defaultrouting' && trim((string) ($parsedLine['prodsellerid'] ?? '')) !== '') {
+				// Not for a product a user chose for this invoice only either, on the screen of the received
+				// invoice: remembering it for the vendor is a choice of that screen.
+				if ($productId > 0 && !in_array($productMatchType, array('defaultrouting', 'chosen'), true) && trim((string) ($parsedLine['prodsellerid'] ?? '')) !== '') {
 					$supplierPriceEntries[] = [
 						'productId' => $productId,
 						'unitPrice' => $this->resolveLineUnitPrice($parsedLine),
