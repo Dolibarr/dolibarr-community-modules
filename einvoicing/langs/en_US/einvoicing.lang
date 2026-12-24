@@ -171,6 +171,7 @@ RoutingIdInfo=Label (optional)
 FailedToSaveRoutingID=Failed to save routing address
 FailedToDeleteRoutingID=Failed to delete routing address
 FailedToSetDefaultRoutingID=Failed to set default routing address
+EInvoiceRoutingIdInvalid=“%s” is not an e-invoicing address (a postal address is not one). For a French company, the address starts with the SIREN: SIREN, SIREN_SIRET, SIREN_SIRET_routing code or SIREN_suffix.
 EInvoicingSellerIdByBuyer=Our supplier ID at this customer
 EInvoicingSellerIdByBuyerHelp=Identifier this customer gave us as its supplier (vendor code), sent as BT-29 on the e-invoices addressed to it. Leave empty if the customer did not ask for it.
 FailedToSaveSellerIdByBuyer=Failed to save our supplier ID at this customer
