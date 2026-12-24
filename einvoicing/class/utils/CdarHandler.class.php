@@ -376,9 +376,15 @@ class CdarHandler
 		$RecipientURIID = $InvoiceIssuerGlobalID;
 		$RecipientURISchemeID = CdarHandler::SCHEME_SIREN_0225;
 		$this->recipientURIIDOrigin = 'issuerid';
-		if ($statusCode != 212 && $object->thirdparty instanceof Societe) {
-			$vendorRouting = $einvoicing->fetchDefaultRouting($object->thirdparty->id);
-			$vendorURIID = ($vendorRouting > 0) ? removeAllSpaces((string) $vendorRouting) : '';	// 0 when none is recorded, -1 on error
+		// A received invoice refused before it was imported may have no thirdparty yet: the rungs read from
+		// the document and the directory still apply to it.
+		$vendorThirdparty = (($object->thirdparty ?? null) instanceof Societe) ? $object->thirdparty : null;
+		if ($statusCode != 212 && ($vendorThirdparty !== null || $object instanceof ReceivedFlowInvoice)) {
+			$vendorURIID = '';
+			if ($vendorThirdparty !== null) {
+				$vendorRouting = $einvoicing->fetchDefaultRouting($vendorThirdparty->id);
+				$vendorURIID = ($vendorRouting > 0) ? removeAllSpaces((string) $vendorRouting) : '';	// 0 when none is recorded, -1 on error
+			}
 
 			if ($vendorURIID !== '') {
 				$this->recipientURIIDOrigin = 'routing';
@@ -416,8 +422,8 @@ class CdarHandler
 				}
 			}
 
-			if ($vendorURIID === '') {
-				$vendorURIID = $einvoicing->getBuyerCommunicationURI($object->thirdparty);
+			if ($vendorURIID === '' && $vendorThirdparty !== null) {
+				$vendorURIID = $einvoicing->getBuyerCommunicationURI($vendorThirdparty);
 				if ($vendorURIID !== '') {
 					$this->recipientURIIDOrigin = 'thirdpartyid';
 				}
@@ -644,7 +650,8 @@ class CdarHandler
 	 * addressing a status is no reason for a network round trip, and an invoice keyed by hand has none.
 	 * A single parse serves both values, since a CDAR always needs the two together.
 	 *
-	 * @param  FactureFournisseur $object  Supplier invoice the status is sent on
+	 * @param  FactureFournisseur $object  Supplier invoice the status is sent on, or a ReceivedFlowInvoice
+	 *                                     read from the reception journal, which holds its e-invoice
 	 * @return array{globalid:string,uriid:string,urischeme:string}  Empty strings when there is no stored
 	 *                                              e-invoice, when it is unparsable, or when it carries no
 	 *                                              such field. 'urischeme' is the EAS scheme the document
@@ -654,20 +661,25 @@ class CdarHandler
 	{
 		$identity = array('globalid' => '', 'uriid' => '', 'urischeme' => '');
 
-		if (empty($object->id) || $object->element !== 'invoice_supplier') {
-			return $identity;
-		}
-
-		dol_include_once('/einvoicing/class/utils/SupplierInvoiceHelper.class.php');
-
 		$xmlData = '';
-		try {
-			// false: an invoice with no e-invoice stored is a normal case (keyed by hand), and addressing
-			// a status is no reason to call the platform back.
-			$xmlData = (string) SupplierInvoiceHelper::getXmlData((int) $object->id, false);
-		} catch (Exception $e) {
-			dol_syslog(__METHOD__ . ' no e-invoice stored for supplier invoice id ' . $object->id . ': ' . $e->getMessage(), LOG_DEBUG);
-			return $identity;
+		if ($object instanceof ReceivedFlowInvoice) {
+			// An invoice of the reception journal, not imported: the e-invoice is the one of the flow
+			$xmlData = (string) $object->receivedXml;
+		} else {
+			if (empty($object->id) || $object->element !== 'invoice_supplier') {
+				return $identity;
+			}
+
+			dol_include_once('/einvoicing/class/utils/SupplierInvoiceHelper.class.php');
+
+			try {
+				// false: an invoice with no e-invoice stored is a normal case (keyed by hand), and addressing
+				// a status is no reason to call the platform back.
+				$xmlData = (string) SupplierInvoiceHelper::getXmlData((int) $object->id, false);
+			} catch (Exception $e) {
+				dol_syslog(__METHOD__ . ' no e-invoice stored for supplier invoice id ' . $object->id . ': ' . $e->getMessage(), LOG_DEBUG);
+				return $identity;
+			}
 		}
 		if ($xmlData === '') {
 			return $identity;

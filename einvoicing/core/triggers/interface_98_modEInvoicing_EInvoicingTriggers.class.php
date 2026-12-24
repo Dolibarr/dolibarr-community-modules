@@ -618,6 +618,21 @@ class InterfaceEInvoicingTriggers extends DolibarrTriggers
 					return -1;
 				}
 
+				// The received flow goes back to the reception journal, waiting for validation, with its
+				// documents: the vendor or the products can be corrected and the invoice imported again.
+				if (getDolGlobalString('EINVOICING_PDP')) {
+					$providerManager = new PDPProviderManager($this->db);
+					$provider = $providerManager->getProvider(getDolGlobalString('EINVOICING_PDP'));
+					if (is_object($provider) && $provider->supportsReceptionJournal()) {
+						dol_include_once('einvoicing/class/document.class.php');
+						$providershort = (string) preg_replace('/ViaPartner$/', '', (string) $provider->providerName);
+						if (Document::returnImportedFlowsOfDeletedDraft($this->db, $invoicetodelete, $providershort) < 0) {
+							$this->errors[] = $langs->trans('EinvoicingFailedToDetachTheFlowOfADeletedSupplierInvoice', $object->id);
+							return -1;
+						}
+					}
+				}
+
 				if ($this->detachEInvoicingRecordsOfSupplierInvoice((int) $object->id) < 0) {
 					$this->errors[] = $langs->trans('EinvoicingFailedToDetachTheFlowOfADeletedSupplierInvoice', $object->id);
 					return -1;
