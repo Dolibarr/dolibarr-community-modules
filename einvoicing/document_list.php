@@ -869,7 +869,7 @@ if ($resLastsyncinfosql) {
 	$obj = $db->fetch_object($resLastsyncinfosql);
 	if ($obj) {
 		$last_sync_db = $db->jdate($obj->updatedat);
-		$last_sync_info .= " ". $langs->trans("lastSyncedFlow") . ': ' . $obj->flow_id . ' &nbsp; &nbsp; '.img_picto('', 'calendar').' ' . dol_print_date($last_sync_db, 'dayhour', 'tzuserrel');
+		$last_sync_info .= " ". $langs->trans("lastSyncedFlow") . ': ' . dol_escape_htmltag((string) $obj->flow_id) . ' &nbsp; &nbsp; '.img_picto('', 'calendar').' ' . dol_print_date($last_sync_db, 'dayhour', 'tzuserrel');
 	} else {
 		$last_sync_db = 0;
 		$last_sync_info = $langs->trans("NoSyncYet");
@@ -1444,7 +1444,8 @@ while ($i < $imaxinloop) {
 			if (!empty($arrayfields['t.'.$key]['checked'])) {
 				print '<td'.($cssforfield ? ' class="'.$cssforfield.((preg_match('/tdoverflow/', $cssforfield) && !in_array($val['type'], array('ip', 'url')) && !is_numeric($object->$key)) ? ' classfortooltip' : '').'"' : '');
 				if (preg_match('/tdoverflow/', $cssforfield) && !in_array($val['type'], array('ip', 'url')) && !is_numeric($object->$key) && !in_array($key, array('ref'))) {
-					print ' title="'.dol_escape_htmltag((string) $object->$key).'"';
+					// Read as HTML by the tooltip: escaped twice so the value shows as text
+					print ' title="'.dol_escape_htmltag(dol_escape_htmltag((string) $object->$key)).'"';
 				}
 				print '>';
 				if ($key == 'flow_direction') {
