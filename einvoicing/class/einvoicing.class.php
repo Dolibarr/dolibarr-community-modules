@@ -4006,7 +4006,8 @@ class EInvoicing
 	 * Check the shape of an e-invoicing address (routing ID) before it is recorded or sent (BT-49).
 	 *
 	 * A French address is built on the SIREN: SIREN, SIREN_suffix, SIREN_SIRET or SIREN_SIRET_routing code,
-	 * optionally with the scheme of the directory ('0225:'), or a bare SIRET. An address of another country
+	 * optionally with the scheme of the directory ('0225:'). A bare SIRET is not one of these forms (XP Z12-014,
+	 * annex A) and is refused for a French thirdparty. An address of another country
 	 * (Peppol participant ID, GLN...) is not checked further than being one identifier: no blank, no comma.
 	 * The SIREN key is not checked, so that the fictitious SIRENs of the sandboxes remain usable.
 	 *
@@ -4021,7 +4022,7 @@ class EInvoicing
 		if ($clean === '') {
 			return false;
 		}
-		if (preg_match('/^(0225:)?\d{9}(_[A-Za-z0-9.\-]+)*$/', $clean) || preg_match('/^\d{14}$/', $clean)) {
+		if (preg_match('/^(0225:)?\d{9}(_[A-Za-z0-9.\-]+)*$/', $clean)) {
 			return true;
 		}
 		if ($countryCode == 'FR') {
