@@ -219,12 +219,14 @@ jobs:
       - name: Fetch the FNFE rules and Saxon
         if: ${{ matrix.validate == 'yes' }}
         run: |
-          curl -sSL -o france-rfe.tar.gz \
-            "https://github.com/fnfempe/France_RFE/archive/refs/tags/${FNFE_TAG}.tar.gz"
+          # --fail: a failed download stops here, instead of saving the error page as the tool
+          rerun() { echo "::error::Download of $1 failed (network error, not your code): re-run the job"; exit 1; }
+          curl -fsSL -o france-rfe.tar.gz \
+            "https://github.com/fnfempe/France_RFE/archive/refs/tags/${FNFE_TAG}.tar.gz" || rerun "the FNFE rules"
           mkdir -p france-rfe
           tar xz -C france-rfe --strip-components=1 -f france-rfe.tar.gz
-          curl -sSL -o saxon.jar \
-            "https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/${SAXON_VERSION}/Saxon-HE-${SAXON_VERSION}.jar"
+          curl -fsSL -o saxon.jar \
+            "https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/${SAXON_VERSION}/Saxon-HE-${SAXON_VERSION}.jar" || rerun Saxon
           echo "FNFE_ROOT=${GITHUB_WORKSPACE}/france-rfe/FNFE_RFE_INVOICE" >> "$GITHUB_ENV"
           echo "SAXON_JAR=${GITHUB_WORKSPACE}/saxon.jar" >> "$GITHUB_ENV"
 
