@@ -1,0 +1,231 @@
+/* Screen of a received invoice (document_flow.php). Colours come from the theme variables. */
+
+.page-document_flow .fichehalfright td.flowamount {
+	text-align: right;
+}
+
+/* Small icon buttons inside a cell or the banner, with a target large enough for a finger */
+.flowcellbtn {
+	background: none;
+	border: 0;
+	padding: 4px 6px;
+	min-width: 32px;
+	min-height: 32px;
+	cursor: pointer;
+	color: inherit;
+	border-radius: 3px;
+}
+.flowcellbtn:hover,
+.flowcellbtn:focus-visible {
+	background: var(--colorbacklinepairhover, rgba(0, 0, 0, 0.06));
+}
+.flowcellbtn:focus-visible {
+	outline: 2px solid var(--colortextlink, #0a1464);
+}
+.flowremembered {
+	color: var(--colortextlink, #0a1464);
+	padding: 0 6px;
+}
+
+/* Bar of the actions on the lines picked */
+/* The title cell shrinks to its text so the mass actions follow it closely */
+td.col-title:has(+ td .flowmassbar) {
+	width: 1%;
+	white-space: nowrap;
+}
+/* Mass actions in the center slot of the title, but packed on the left, right after the title */
+.flowmassbar {
+	display: flex;
+	justify-content: flex-start;
+	align-items: center;
+	gap: 8px;
+	padding-left: 20px;
+}
+/* No line picked: the actions keep their place, unseen and out of reach of the keyboard */
+.flowmassbar.flowmassidle {
+	visibility: hidden;
+}
+#flowlines tr.flowlinepicked td {
+	background: var(--colorbacklinepairhover, #eef);
+}
+#flowlines tr.flowline {
+	cursor: default;
+}
+
+/* A cell saving its new value */
+.flowproductcell.flowsaving {
+	opacity: 0.5;
+	pointer-events: none;
+}
+
+/* Dialogs: cancel on the left, the action on the right */
+.flowdialog {
+	border: 1px solid var(--colortopbordertitle1, #ccc);
+	border-radius: 3px;
+	padding: 16px 20px;
+	min-width: 520px;
+	max-width: 90vw;
+}
+.flowdialog::backdrop {
+	background: rgba(0, 0, 0, 0.3);
+}
+.flowdialogtitle {
+	font-size: 1.1em;
+	font-weight: bold;
+	padding-bottom: 8px;
+}
+.flowdialogbuttons {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	padding-top: 16px;
+}
+.flowremember {
+	display: block;
+	padding-top: 12px;
+}
+.flowcandidates {
+	list-style: none;
+	margin: 0 0 8px 0;
+	padding: 0;
+}
+.flowcandidates li {
+	padding: 6px 0;
+	border-bottom: 1px solid var(--colortopbordertitle1, #eee);
+}
+
+/* Search list of a product or a thirdparty */
+.flowpicker {
+	position: relative;
+	display: inline-block;
+}
+.flowpickerlist {
+	position: absolute;
+	z-index: 1000;
+	left: 0;
+	right: 0;
+	min-width: 300px;
+	max-height: 260px;
+	overflow-y: auto;
+	margin: 2px 0 0 0;
+	padding: 0;
+	list-style: none;
+	background: var(--colorbackbody, #fff);
+	border: 1px solid var(--colortopbordertitle1, #ccc);
+	border-radius: 3px;
+	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+.flowpickerlist li {
+	padding: 6px 8px;
+	cursor: pointer;
+}
+.flowpickerlist li[aria-selected="true"],
+.flowpickerlist li:hover {
+	background: var(--colorbacklinepairhover, #eef);
+}
+.flowpickerlist li[aria-disabled="true"] {
+	cursor: not-allowed;
+	opacity: 0.55;
+}
+.flowpickerlist li.flowpickerempty {
+	cursor: default;
+}
+
+/* Message after a saved change, with a way back */
+.flowtoast {
+	position: fixed;
+	left: 50%;
+	bottom: 24px;
+	transform: translateX(-50%);
+	z-index: 2000;
+	display: flex;
+	gap: 16px;
+	align-items: center;
+	padding: 10px 16px;
+	border-radius: 3px;
+	background: #333;
+	color: #fff;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.flowtoast.flowtoasterror {
+	background: #8b1f1f;
+}
+.flowtoast button {
+	background: none;
+	border: 0;
+	color: #fff;
+	text-decoration: underline;
+	cursor: pointer;
+	padding: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.flowtoast {
+		transition: opacity 0.2s;
+	}
+}
+
+/* The actions of the screen close to the lines they are about */
+#flowactions {
+	margin-bottom: 0;
+	padding-bottom: 0;
+}
+/* Remember: a target as big as the other buttons of the cell, its text staying small */
+.flowcellbtn.flowproductremember {
+	padding: 6px 10px;
+	white-space: nowrap;
+}
+
+/* File type colors of the received documents: PDF in red, XML in green */
+.fa.flowmimepdf {
+	color: #c62828;
+}
+.fa.flowmimexml {
+	color: #2e7d32;
+}
+
+/* Reference invoiced, with the reference of the vendor it stands for */
+.flowrefcell .btn-low-emphasis {
+	vertical-align: middle;
+	margin-left: 4px;
+}
+/* Button with low emphasis of the core, from Dolibarr 19: the bare minimum before (the core rule wins after) */
+.btn-low-emphasis {
+	background: none;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+	color: var(--colortextlink, inherit);
+}
+.flowrefalias {
+	margin-top: 2px;
+}
+
+/* What the import writes in the buying prices of the vendor, under the product of a line */
+.flowbuy {
+	margin-top: 4px;
+}
+.flowbuy > div + div {
+	margin-top: 2px;
+}
+.flowbuychoice {
+	cursor: pointer;
+}
+.flowbuychoice input {
+	vertical-align: middle;
+	margin: 0 4px 0 0;
+}
+/* A price going up is the one to look at twice */
+.flowbuyup {
+	color: #b15f00;
+}
+.flowbuydown {
+	color: #2e7d32;
+}
+/* The vendor has its own rule: the button says so */
+.flowcellbtn.flowruleset .fa {
+	color: var(--colortextlink);
+}
+.flowrulestable td {
+	padding: 8px 6px;
+}
