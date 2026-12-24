@@ -55,12 +55,27 @@ class SupplierInvoiceHelper
 	/**
 	 * BT-114 of a received document, the amount that rounds its total to what is due.
 	 *
+	 * A BT-114 that breaks BR-CO-16 while BT-115 answers it without any rounding is dropped: the payable
+	 * then says the document rounds nothing, and carrying it would add a whole BT-112 to the invoice.
+	 *
 	 * @param	array<string,mixed>	$parsedHeader	Header data of the received document
 	 * @return	float								The rounding amount, 0 when the document carries none
 	 */
 	public static function documentRoundingAmount(array $parsedHeader): float
 	{
-		return isset($parsedHeader['roundingAmount']) ? (float) $parsedHeader['roundingAmount'] : 0.0;
+		$rounding = isset($parsedHeader['roundingAmount']) ? (float) $parsedHeader['roundingAmount'] : 0.0;
+
+		if ($rounding != 0 && isset($parsedHeader['grandTotalAmount']) && isset($parsedHeader['duePayableAmount'])) {
+			$grandTotal = (float) $parsedHeader['grandTotalAmount'];
+			$prepaid = isset($parsedHeader['totalPrepaidAmount']) ? (float) $parsedHeader['totalPrepaidAmount'] : 0.0;
+			$due = (float) $parsedHeader['duePayableAmount'] + $prepaid;
+			if (!einvoicingAmountsEqual($due, $grandTotal + $rounding) && einvoicingAmountsEqual($due, $grandTotal)) {
+				dol_syslog(__METHOD__ . ' BT-114 (' . $rounding . ') is denied by BT-115 (' . $parsedHeader['duePayableAmount'] . '), which owes BT-112 unrounded: no rounding is carried', LOG_WARNING, 0, '_einvoicing');
+				return 0.0;
+			}
+		}
+
+		return $rounding;
 	}
 
 	/**
