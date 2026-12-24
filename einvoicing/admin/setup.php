@@ -68,6 +68,7 @@ if (!$res) {
  * @var Translate $langs
  * @var User $user
  */
+global $langs;
 // Libraries
 require_once DOL_DOCUMENT_ROOT."/core/lib/admin.lib.php";
 require_once DOL_DOCUMENT_ROOT.'/core/class/html.formsetup.class.php';
