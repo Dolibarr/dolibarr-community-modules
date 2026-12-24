@@ -43,6 +43,9 @@ env:
   FNFE_TAG: v1.4.0.04
   # Saxon-HE runs the compiled Schematron XSLT of that package.
   SAXON_VERSION: 10.9
+  # Where the step below puts them, set here so that a cache hit, which skips that step, finds them.
+  FNFE_ROOT: ${{ github.workspace }}/france-rfe/FNFE_RFE_INVOICE
+  SAXON_JAR: ${{ github.workspace }}/saxon.jar
 
 jobs:
   # Which cores the suite runs on. What lands on main is run on all seven supported cores: the
@@ -216,8 +219,20 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Fetch the FNFE rules and Saxon
+      # Both are pinned, so they are downloaded once and then read from the cache. A job that fails
+      # saves nothing, so a broken download is never kept.
+      - name: The FNFE rules and Saxon, from the cache
+        id: rules-cache
         if: ${{ matrix.validate == 'yes' }}
+        uses: actions/cache@v6
+        with:
+          path: |
+            france-rfe
+            saxon.jar
+          key: fnfe-${{ env.FNFE_TAG }}-saxon-${{ env.SAXON_VERSION }}
+
+      - name: Fetch the FNFE rules and Saxon
+        if: ${{ matrix.validate == 'yes' && steps.rules-cache.outputs.cache-hit != 'true' }}
         run: |
           curl -sSL -o france-rfe.tar.gz \
             "https://github.com/fnfempe/France_RFE/archive/refs/tags/${FNFE_TAG}.tar.gz"
