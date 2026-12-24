@@ -15,6 +15,10 @@ inputs:
     description: Port the built-in server listens on
     required: false
     default: "8080"
+  pages:
+    description: Newline-separated pages to open instead of the default einvoicing set
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -34,34 +38,39 @@ runs:
           sleep 1
         done
 
-        # An invoice of the demo database, so the card is opened with the hooks of the module on a
-        # document that has lines.
-        invoice=$(php -r '
-          $htdocs = $argv[1];
-          require $htdocs . "/master.inc.php";
-          $sql = "SELECT rowid FROM " . MAIN_DB_PREFIX . "facture ORDER BY rowid DESC LIMIT 1";
-          $resql = $db->query($sql);
-          $row = $resql ? $db->fetch_object($resql) : null;
-          echo $row ? (int) $row->rowid : 0;
-        ' "$htdocs")
-        echo "Invoice of the demo database: $invoice"
+        if [ -n "${{ inputs.pages }}" ]; then
+          # The caller lists the pages its own module adds or hooks into, one per line.
+          mapfile -t pages < <(printf '%s\n' "${{ inputs.pages }}" | sed '/^[[:space:]]*$/d')
+        else
+          # An invoice of the demo database, so the card is opened with the hooks of the module on a
+          # document that has lines.
+          invoice=$(php -r '
+            $htdocs = $argv[1];
+            require $htdocs . "/master.inc.php";
+            $sql = "SELECT rowid FROM " . MAIN_DB_PREFIX . "facture ORDER BY rowid DESC LIMIT 1";
+            $resql = $db->query($sql);
+            $row = $resql ? $db->fetch_object($resql) : null;
+            echo $row ? (int) $row->rowid : 0;
+          ' "$htdocs")
+          echo "Invoice of the demo database: $invoice"
 
-        pages=(
-          "/index.php"
-          "/admin/modules.php"
-          "/custom/einvoicing/einvoicingindex.php"
-          "/custom/einvoicing/document_list.php"
-          "/custom/einvoicing/call_list.php"
-          "/custom/einvoicing/vendorref_list.php"
-          "/custom/einvoicing/admin/setup.php"
-          "/custom/einvoicing/admin/setup_advanced.php"
-          "/custom/einvoicing/admin/setup_receive.php"
-          "/custom/einvoicing/admin/setup_send.php"
-          "/custom/einvoicing/admin/about.php"
-        )
-        if [ "${invoice:-0}" -gt 0 ]; then
-          pages+=("/compta/facture/card.php?id=${invoice}")
-          pages+=("/compta/facture/list.php")
+          pages=(
+            "/index.php"
+            "/admin/modules.php"
+            "/custom/einvoicing/einvoicingindex.php"
+            "/custom/einvoicing/document_list.php"
+            "/custom/einvoicing/call_list.php"
+            "/custom/einvoicing/vendorref_list.php"
+            "/custom/einvoicing/admin/setup.php"
+            "/custom/einvoicing/admin/setup_advanced.php"
+            "/custom/einvoicing/admin/setup_receive.php"
+            "/custom/einvoicing/admin/setup_send.php"
+            "/custom/einvoicing/admin/about.php"
+          )
+          if [ "${invoice:-0}" -gt 0 ]; then
+            pages+=("/compta/facture/card.php?id=${invoice}")
+            pages+=("/compta/facture/list.php")
+          fi
         fi
 
         failed=0
