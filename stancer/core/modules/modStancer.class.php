@@ -705,7 +705,7 @@ class modStancer extends DolibarrModules
 			}
 			// @phan-suppress-next-line PhanDeprecatedProperty  read by Account::create()/update() up to Dolibarr 19
 			$bank->proprio         = $mysoc->name;
-			$bank->owner_address   = $mysoc->address;
+			$bank->owner_address   = (string) $mysoc->address;
 			$bank->country_id      = $mysoc->country_id;
 			$bank->date_solde	   = dol_now();
 			$bank->entity		   = $conf->entity;
