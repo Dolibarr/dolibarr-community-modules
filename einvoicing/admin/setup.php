@@ -122,7 +122,7 @@ foreach ($providersConfig as $key => $pconfig) {
 	if ($pconfig['is_enabled'] == 0) {
 		continue;
 	}
-	$TFieldProviders[$key] = $pconfig['provider_name'];
+	$TFieldProviders[$key] = array('label' => dol_string_nohtmltag($pconfig['provider_name']), 'data-html' => $pconfig['provider_name']);
 }
 
 // Protocols list
