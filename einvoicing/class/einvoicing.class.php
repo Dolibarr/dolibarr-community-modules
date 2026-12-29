@@ -4815,7 +4815,7 @@ class EInvoicing
 	 */
 	public function needEInvoiceManagement($object)
 	{
-		global $db;
+		global $db, $mysoc;
 		$return = 0;	// By default, unknown, until a reason classifies the invoice.
 
 		if (getDolGlobalInt('EINVOICING_USE_BILLING_CONTACT_AS_BUYER')) {
@@ -4840,10 +4840,12 @@ class EInvoicing
 			$object->fetch_thirdparty();
 		}
 
-		if ($object->thirdparty->country_code === 'FR') {	// We need to sync invoice if for french customer
-			$return = self::STATUS_NOT_GENERATED;
-		} elseif (!empty($object->thirdparty->country_code)) {	// Outside France: e-reporting, see getIgnoreReason()
-			$return = self::STATUS_IGNORE;
+		if ($mysoc->country_code == 'FR') {	// The French rules only classify an invoice of a French company
+			if ($object->thirdparty->country_code === 'FR') {	// We need to sync invoice if for french customer
+				$return = self::STATUS_NOT_GENERATED;
+			} elseif (!empty($object->thirdparty->country_code)) {	// Outside France: e-reporting, see getIgnoreReason()
+				$return = self::STATUS_IGNORE;
+			}
 		}
 
 		// B2C (private individuals) is out of the e-invoicing scope: it falls under e-reporting, not e-invoice
