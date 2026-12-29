@@ -1,5 +1,44 @@
 # How to run an IA Agent into a container.
 
+## Windows users
+
+Use `vibes.ps1`, the Windows equivalent of `vibes.sh`. Otherwise skip this section.
+
+1. Install **Docker Desktop** (Linux containers) from https://www.docker.com/products/docker-desktop/ if not already installed. The script starts it when it is not running.
+2. From PowerShell, at the root of your project:
+````
+powershell -ExecutionPolicy Bypass -File dev\build\docker-vibe\vibes.ps1
+````
+
+The first launch builds the image and takes some time. The configuration of Vibe (including the `.env` file with
+your API keys, see below) is kept into `%USERPROFILE%\.vibe-docker`, mounted as `~/.vibe` into the container.
+
+The options `--no-yolo`, `--no-exit`, `--no-cache`, `--clean-images` and `--help` are available. The rest of this
+file describes `vibes.sh`.
+
+Differences with Linux:
+- To reach a service of Windows (MySQL or Apache of WAMP) from the container, use the host `host.docker.internal`
+  instead of `localhost`. The service must accept this connection (MySQL user rights, Apache access rules, firewall).
+- `gh` is optional: when it is installed and logged in on Windows, its token is passed to the container.
+- The documents produced by the agent are into `%USERPROFILE%\agents_documents`.
+- If the container stops with `Failed to block the outbound SMTP ports`, you can set `$env:DOCKER_ALLOW_SMTP=1`
+  before the launch. Emails can then really be sent from the container (by default, the block is there precisely to
+  prevent the agent from sending real emails from inside the container).
+- When running from a module repository, set `$env:DOLIBARR_SOURCES_DIR` to the full path of the Dolibarr core
+  sources if they are not named `dolibarr_dev` or `dolibarr` next to the current directory (see above).
+
+### Create an alias for the launch command
+
+Add a function to your PowerShell profile (`$PROFILE`; the file is created if it does not exist, edit it with `notepad $PROFILE`):
+````
+function vibes { & '.\dev\build\docker-vibe\vibes.ps1' @args }
+````
+Once saved into `$PROFILE`, the function persists across restarts: it is loaded automatically by every new PowerShell
+session. It is lost only if it was typed directly into a console instead of being saved into the profile file.
+Open a new PowerShell window: running `vibes` from the root of the project now launches `vibes.ps1`, with the
+arguments passed through (`vibes --no-yolo`, `vibes --no-cache`, ...), the same way the alias
+`alias vibes='dev/build/docker-vibe/vibes.sh'` works on Linux (see above).
+
 ## Prepare AI api key
 With the payment mode of Mistral, the credential is stored into the OS system and not into the .vibe/.env directory so is not available into another docker container.
 So you must first get it from your OS system keystore with:
@@ -31,6 +70,11 @@ gh auth login -h github.com -p https -w
 gh auth status
 ````
 
+When vibes.sh is launched by another unix user than the one logged in to gh (root for example,
+which has no gh token), add `--unix-user <unix_user>` to share the gh token of this user instead.
+By default, when vibes.sh is launched by root and root has no gh token, the token of the user who
+ran sudo (SUDO_USER) is used.
+
 ## Run vibe into a container
 ````
 alias vibes='dev/build/docker-vibe/vibes.sh'
@@ -40,6 +84,24 @@ dev/build/docker-vibe/vibes.sh
 
 
 This script will build the docker image, and then run it with the current directory mounted into the container and launch vibe.
+
+### Running from a module repository (not the Dolibarr core)
+
+When the current directory is not the Dolibarr core sources (the first line of its `README.md` file is not
+`# DOLIBARR ERP & CRM`), the Dolibarr core sources are also mounted into the container, at the same path as on
+the host, so they are available for development and tests. By default, `vibes.sh` looks for a sibling
+directory named `dolibarr_dev` or `dolibarr` (in this order of preference) next to the current directory.
+
+If your Dolibarr core sources are not named `dolibarr_dev` or `dolibarr`, or are not next to the current
+directory, set `DOLIBARR_SOURCES_DIR` to their full path instead:
+````
+DOLIBARR_SOURCES_DIR=/path/to/your/dolibarr/sources vibes.sh
+````
+On Windows (PowerShell), with `vibes.ps1`:
+````
+$env:DOLIBARR_SOURCES_DIR = 'C:\wamp64\www\erp\develop'
+dev\build\docker-vibe\vibes.ps1
+````
 
 Vibe is launched with the option `--yolo` by default. If you want to run vibe without this option, you can run
 ````
@@ -114,10 +176,17 @@ They are stored into the directory `/var/cache/pre-commit` of the container (dec
 So the hooks of a revision are downloaded only once, at their first use, then reused by all the next containers, whatever the repository.
 This cache grows with the old revisions of the hooks: to clean it, run `pre-commit gc` into the container (removes the unused revisions) or remove the directory from the host.
 
+## JDK, Android SDK and Gradle cache
+
+On Linux, `vibes.sh` shares the host JDK and Android SDK with the container when they are available. `JAVA_HOME` is used when set, otherwise the JDK is detected from `javac`, then `/usr/lib/jvm/default-java`, then `~/Android` (`~/Android/android-studio/jbr` first, then the other `~/Android/*` directories containing a JDK, the highest version first). The SDK path comes from `ANDROID_SDK_ROOT`, then `ANDROID_HOME`, then `$HOME/Android/Sdk`.
+These directories are mounted read-only at the same absolute path and the variables are propagated into the container. `PATH` includes the JDK `bin`, SDK `platform-tools` and `cmdline-tools/latest/bin` directories. A warning is displayed and the container starts without them when they are not found.
+The Gradle cache is persistent and shared between containers and repositories: `~/.cache/docker-vibe/gradle` on the host is mounted as `~/.gradle` into the container. These launcher changes do not require an image rebuild.
+For Android projects, `local.properties` must use the same SDK path (`sdk.dir=...`) or be absent so `ANDROID_SDK_ROOT` is used. Install the required SDK packages on the host: the read-only mount does not allow `sdkmanager` to install them from the container. This setup is provided by `vibes.sh`, not by `vibes.ps1`.
+
 ## Playwright and Chromium
 
 Playwright for Python and Chromium are installed into the image, to test the pages of Dolibarr in a browser (screenshots, javascript errors).
-The browsers are into `/opt/pw-browsers` (`PLAYWRIGHT_BROWSERS_PATH`) and the full browser is also available at `/usr/local/bin/chromium`.
+The browsers are into `/opt/pw-browsers` (`PLAYWRIGHT_BROWSERS_PATH`) and the headless shell is also available at `/usr/local/bin/chromium` (only the headless shell is installed: the pages are tested headless, the container has no display for a headful browser).
 Playwright is installed into the system python: run the scripts with `/usr/bin/python3`, because `python3` is the python of the Vibe venv (`/opt/vibe/bin` is first into the `PATH`).
 
 ## Transifex CLI

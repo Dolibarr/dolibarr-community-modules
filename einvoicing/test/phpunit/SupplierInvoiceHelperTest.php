@@ -43,6 +43,7 @@ if (!file_exists($dolibarrHtdocs . '/master.inc.php')) {
 
 require_once $dolibarrHtdocs . '/master.inc.php';
 require_once DOL_DOCUMENT_ROOT.'/fourn/class/fournisseur.facture.class.php';
+require_once DOL_DOCUMENT_ROOT.'/core/class/discount.class.php';
 dol_include_once('einvoicing/class/einvoicing.class.php');
 dol_include_once('einvoicing/class/utils/SupplierInvoiceHelper.class.php');
 require_once __DIR__ . '/CommonClassTestCompat.inc.php';
@@ -1576,5 +1577,80 @@ class SupplierInvoiceHelperTest extends CommonClassTest
 		$this->assertEquals(1.02, SupplierInvoiceHelper::announcedTotalTtc(array('grandTotalAmount' => 1.015, 'duePayableAmount' => 1.02)), 'half a cent writes the same cent');
 		$this->assertEquals(1.0, SupplierInvoiceHelper::announcedTotalTtc(array('grandTotalAmount' => 1.0, 'duePayableAmount' => 1.01)), 'one cent is a contradiction');
 		$this->assertEquals(3.3, SupplierInvoiceHelper::announcedTotalTtc(array('grandTotalAmount' => 1.1 + 2.2, 'duePayableAmount' => 3.3)), 'float noise is none');
+	}
+
+	/**
+	 * A category O group without rate stands at 0, and groups sharing a rate are summed (issue #1248).
+	 *
+	 * @return	void
+	 */
+	public function testTheVatBreakdownIsSummedPerRate()
+	{
+		$byRate = SupplierInvoiceHelper::vatBreakdownByRate(array(
+			array('typeCode' => 'VAT', 'categoryCode' => 'O', 'rateApplicablePercent' => null, 'basisAmount' => 50.0, 'calculatedAmount' => 0.0),
+			array('typeCode' => 'VAT', 'categoryCode' => 'E', 'rateApplicablePercent' => 0.0, 'basisAmount' => 30.0, 'calculatedAmount' => 0.0),
+			array('typeCode' => 'VAT', 'categoryCode' => 'S', 'rateApplicablePercent' => 20.0, 'basisAmount' => 100.0, 'calculatedAmount' => 20.0),
+			array('typeCode' => 'VAT', 'categoryCode' => 'S', 'rateApplicablePercent' => 5.5, 'basisAmount' => 10.0, 'calculatedAmount' => 0.55),
+			array('typeCode' => 'OTHER', 'rateApplicablePercent' => 20.0, 'basisAmount' => 999.0, 'calculatedAmount' => 99.0),
+		));
+
+		$this->assertSame(array('0', '20', '5.5'), array_map('strval', array_keys($byRate)), 'keyed as price2num() writes the rates of the invoice');
+		$this->assertEquals(80.0, $byRate['0']['basisAmount'], 'O without rate and E at 0 are one total');
+		$this->assertEquals(100.0, $byRate['20']['basisAmount'], 'a tax other than VAT is left out');
+		$this->assertEquals(0.55, $byRate['5.5']['calculatedAmount']);
+	}
+
+	/**
+	 * Method 1 deposit deduction (XP Z12-014 3.2.19 option 1): a deposit reprise line leaves
+	 * BT-110 and BT-112 already net of the deposit and BT-113 equal to 0, while Method 2
+	 * announces totals before deduction and BT-113 equal to the deposit.
+	 *
+	 * @return	void
+	 */
+	public function testTotalsAgreeWithMethod1AndMethod2LinkedDeposits()
+	{
+		global $db, $user;
+
+		$socid = $this->getAnyThirdpartyId();
+
+		$deposit = new FactureFournisseur($db);
+		$deposit->initAsSpecimen('nolines');
+		$deposit->ref_supplier = 'DEP_' . uniqid();
+		$deposit->socid = $socid;
+		$deposit->type = FactureFournisseur::TYPE_DEPOSIT;
+		$this->assertGreaterThan(0, $deposit->create($user));
+		$this->assertGreaterThan(0, $deposit->addline('Deposit 20%', 12.59, 20.0, 0, 0, 1));
+		$this->assertGreaterThan(0, $deposit->validate($user));
+
+		$discount = new DiscountAbsolute($db);
+		$discount->description = '(DEPOSIT)';
+		$discount->discount_type = 1;
+		$discount->fk_soc = $socid;
+		$discount->socid = $socid;
+		$discount->fk_invoice_supplier_source = $deposit->id;
+		$discount->amount_ht = 12.59;
+		$discount->amount_tva = 2.52;
+		$discount->amount_ttc = 15.11;
+		$discount->tva_tx = 20.0;
+		$this->assertGreaterThan(0, $discount->create($user));
+
+		$invoice = new FactureFournisseur($db);
+		$invoice->initAsSpecimen('nolines');
+		$invoice->ref_supplier = 'INV_' . uniqid();
+		$invoice->socid = $socid;
+		$invoice->type = FactureFournisseur::TYPE_STANDARD;
+		$this->assertGreaterThan(0, $invoice->create($user));
+		$this->assertGreaterThan(0, $invoice->addline('Product', 12.59, 20.0, 0, 0, 1));
+		$this->assertGreaterThan(0, $invoice->insert_discount($discount->id));
+		$this->assertGreaterThan(0, $invoice->fetch($invoice->id));
+
+		// Method 1: BT-110 = 0.00, BT-112 = 0.00, BT-113 = 0.00 (or null when checked from mismatch mark)
+		$this->assertTrue(SupplierInvoiceHelper::totalsAgreeWithDocument($invoice, 0.00, 0.00, 0.00));
+		$this->assertTrue(SupplierInvoiceHelper::totalsAgreeWithDocument($invoice, 0.00, 0.00, null));
+		$this->assertFalse(SupplierInvoiceHelper::totalsAgreeWithDocument($invoice, 1.00, 1.00, 0.00));
+
+		// Method 2: BT-110 = 2.52, BT-112 = 15.11, BT-113 = 15.11
+		$this->assertTrue(SupplierInvoiceHelper::totalsAgreeWithDocument($invoice, 2.52, 15.11, 15.11));
+		$this->assertFalse(SupplierInvoiceHelper::totalsAgreeWithDocument($invoice, 2.52, 15.11, 5.00));
 	}
 }

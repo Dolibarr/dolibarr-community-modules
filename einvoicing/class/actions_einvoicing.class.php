@@ -117,13 +117,23 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 							$messagecss = '';
 							$message = '';
 
+							// An error returned by this hook makes generateDocument() fail, and the caller drops what it
+							// was doing: Paiement::create() refuses the payment, so does the reject of a direct debit, and
+							// BonPrelevement::set_infocredit() leaves the lines of the order waiting, without the button to
+							// record a reject. What EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS cancels is the validation:
+							// only the rebuild that follows a validation in this request may fail. Any other rebuild (a
+							// payment, a direct debit order credited, a reject, the Generate button, a mass action, a job)
+							// reports the failure as a warning and keeps the document.
+							$rebuildAfterValidation = EInvoicing::isInvoiceValidatedInThisRequest($invoiceObject->id);
+							$cancelIfFails = getDolGlobalString('EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS') && $rebuildAfterValidation;
+
 							// Check configuration
 							$result = $einvoicing->checkRequiredinformations($invoiceObject);
 							if ($result['res'] < 0) {			// Technical error case
 								$message = $langs->trans("InvoiceNotgeneratedDueToConfigurationIssues") . ': <br>' . $result['message'];
 								dol_syslog(__METHOD__ . " " . $message);
 
-								if (getDolGlobalString('EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS')) {
+								if ($cancelIfFails) {
 									// Add more conditions like thirdparty nature to avoid blocking invoice creation for non FR companies
 									// or for thirdparties that are not subject to E-invoicing obligation
 									$messagecss = 'errors';
@@ -174,7 +184,7 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 								$message = $langs->trans("InvoiceNotgeneratedDueToConfigurationIssues") . ': <br>' . $langs->trans("CheckPdpConfiguration");
 								dol_syslog(__METHOD__ . " No e-invoicing protocol for EINVOICING_PROTOCOL='" . $usedProtocols . "'", LOG_WARNING);
 
-								if (getDolGlobalString('EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS')) {
+								if ($cancelIfFails) {
 									setEventMessages($message, array(), 'errors');
 									$this->errors[] = $message;
 									return -1;
@@ -258,12 +268,12 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 								// reports a success; and $object->warnings is displayed by the "Generate document"
 								// button alone, from 24, never on the validation path. So say it here, except
 								// where the core prints it on its own already: ->errors, from 23 up.
-								if ((float) DOL_VERSION < 23 || !getDolGlobalString('EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS')) {
-									$failcss = getDolGlobalString('EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS') ? 'errors' : 'warnings';
+								if ((float) DOL_VERSION < 23 || !$cancelIfFails) {
+									$failcss = $cancelIfFails ? 'errors' : 'warnings';
 									setEventMessages($langs->trans("EInvoiceNotGenerated"), $protocol->errors, $failcss);
 								}
 
-								if (getDolGlobalString('EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS')) {
+								if ($cancelIfFails) {
 									// If einvoice fails here, it must be always an error
 									$this->errors = array_merge($this->errors, $protocol->errors);
 									return -1;
@@ -279,7 +289,9 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 									// place only, core/actions_builddoc.inc.php, which has it from 24. So up to 23 the
 									// failure is raised as an error - the only channel that reaches the screen there -
 									// with the warnings collected above merged in, so that none of them is dropped.
-									if ((float) DOL_VERSION < 24) {
+									// Only after a validation though: HookManager answers -1 as soon as ->errors is not empty,
+									// which fails a payment exactly like a blocking error; there the message set above suffices.
+									if ((float) DOL_VERSION < 24 && $rebuildAfterValidation) {
 										$this->errors = array_merge($this->errors, $this->warnings, $protocol->errors);
 										$this->warnings = array();
 									} else {
@@ -288,7 +300,7 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 										$this->warnings = array_merge($this->warnings, $protocol->errors);	// We want to return the error as a warning.
 									}
 
-									return 0;	// We are in case where EINVOICING_EINVOICE_CANCEL_IF_EINVOICE_FAILS is off, we must not return an error.
+									return 0;	// We are in case where the failure must not cancel anything (option off, or no validation in this request).
 								}
 							}
 						}
@@ -887,6 +899,9 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 					dol_syslog(__METHOD__ . " " . implode(',', $genresult['errors']));
 					$this->errors = array_merge($this->errors, $genresult['errors']);
 					$this->warnings = array();
+				} elseif ($genresult['reason'] !== '' && !defined('NOLOGIN')) {
+					// Nothing generated on purpose (excluded or transmitted invoice): say why instead of nothing
+					setEventMessages($genresult['reason'], array(), 'warnings');
 				}
 			}
 
@@ -1493,6 +1508,16 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			return $out;
 		}
 
+		// An invoice excluded from e-invoicing (B2C, out of scope, set aside by the user...) has nothing to
+		// generate. The card hides the button, but the action URL and the mass action reach this method too,
+		// and a generation would replace the ignored status by "generated", putting the invoice back on the
+		// way to the access point.
+		$status = $einvoicing->fetchLastknownInvoiceStatus($invoice->id, (string) $invoice->ref);
+		if (is_array($status) && isset($status['code']) && EInvoicing::isIgnoredStatus($status['code'])) {
+			$out['reason'] = $langs->trans('EInvoiceNotGeneratedInvoiceIgnored');
+			return $out;
+		}
+
 		$invoice->fetch_thirdparty();
 
 		$check = $einvoicing->checkRequiredinformations($invoice);
@@ -2012,6 +2037,12 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 			return false;
 		}
 
+		// The buyer's order line number (BT-132) is shown on the lines only when the option is on: off
+		// by default, a constant that does not exist keeps the field hidden.
+		if (!getDolGlobalString('EINVOICING_BUYER_ORDER_LINE_ID')) {
+			return false;
+		}
+
 		return !getDolGlobalString('EINVOICING_DISABLE_SYNC_DOLI_TO_AP') || getDolGlobalString('EINVOICING_ONLY_GENERATE');
 	}
 
@@ -2148,7 +2179,7 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 		$sql = 'SELECT lc.lc_status FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lc';
 		$sql .= " WHERE lc.element_type = 'invoice_supplier' AND lc.element_id = f.rowid";
 		$sql .= " AND lc.lc_validation_status = 'Ok'";
-		$sql .= ' ORDER BY lc.rowid DESC LIMIT 1';
+		$sql .= ' ORDER BY lc.' . str_replace(', ', ', lc.', EInvoicing::LIFECYCLE_LATEST_FIRST) . ' LIMIT 1';
 
 		return $sql;
 	}
@@ -2158,13 +2189,19 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 	 * addressed to. Same source as EInvoicing::fetchLastknownInvoiceStatus(), which the card reads, so
 	 * a rejection is named the same way in the list and on the card (issue #973).
 	 *
+	 * The last message is found with MAX(rowid), not with ORDER BY rowid DESC LIMIT 1: the index on
+	 * (element_type, element_id, lc_validation_status) cannot give the rowid order when the validation status
+	 * is free, so MySQL 8 walked the whole table backward on its primary key, once per invoice of the list,
+	 * before sorting and limiting it (4 s for 5,000 invoices and 1,300 messages). MAX() reads the messages of
+	 * the invoice through that index.
+	 *
 	 * @return string								SQL sub query (without the surrounding parenthesis), correlated on f.rowid
 	 */
 	protected static function getCustomerLifecycleRolesSubQuery()
 	{
 		$sql = 'SELECT lc.lc_recipient_roles FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lc';
-		$sql .= " WHERE lc.element_type = 'facture' AND lc.element_id = f.rowid";
-		$sql .= ' ORDER BY lc.rowid DESC LIMIT 1';
+		$sql .= ' WHERE lc.rowid = (SELECT MAX(lcmax.rowid) FROM ' . MAIN_DB_PREFIX . 'einvoicing_lifecycle_msg as lcmax';
+		$sql .= " WHERE lcmax.element_type = 'facture' AND lcmax.element_id = f.rowid)";
 
 		return $sql;
 	}

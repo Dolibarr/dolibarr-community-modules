@@ -97,6 +97,28 @@ class SupplierInvoiceHelper
 	}
 
 	/**
+	 * Gap between BT-112 and BT-109 plus BT-110 that an EXTENDED profile tolerates (BR-FREXT-CO-15).
+	 *
+	 * A vendor pricing VAT included rounds the three totals apart: 9.99 gives 8.33 and 1.67.
+	 *
+	 * @param	array<string,mixed>	$parsedHeader	Header data of the received document
+	 * @return	float								BT-112 - BT-109 - BT-110, 0 when the totals add up or the gap exceeds the tolerance
+	 */
+	public static function extendedGrandTotalGap(array $parsedHeader): float
+	{
+		if (!isset($parsedHeader['grandTotalAmount'], $parsedHeader['taxBasisTotalAmount'], $parsedHeader['taxTotalAmount'])) {
+			return 0.0;
+		}
+
+		$gap = round((float) $parsedHeader['grandTotalAmount'] - (float) $parsedHeader['taxBasisTotalAmount'] - (float) $parsedHeader['taxTotalAmount'], 2);
+		if (einvoicingAmountsEqual($gap, 0.0) || abs($gap) > self::extendedTolerance($parsedHeader) + 0.0001) {
+			return 0.0;
+		}
+
+		return $gap;
+	}
+
+	/**
 	 * Sign that turns the amounts of a supplier invoice into those of the document it was imported from.
 	 *
 	 * Dolibarr stores a credit note negative and the document announces it positive, unless its issuer
@@ -257,6 +279,32 @@ class SupplierInvoiceHelper
 	}
 
 	/**
+	 * Sum the VAT breakdown (BG-23) of a received document per rate, the way an invoice groups its lines.
+	 * A category O group carries no rate (BR-48) and stands at 0; groups sharing a rate (E and Z at 0,
+	 * or one per exemption reason) are added up, since the invoice holds one total per rate (issue #1248).
+	 *
+	 * @param	array<int,array<string,mixed>>	$taxBreakdown	The taxBreakdown entries of a parsed header
+	 * @return	array<string,array{basisAmount:float,calculatedAmount:float}>	Amounts by rate, keyed as price2num() writes it
+	 */
+	public static function vatBreakdownByRate(array $taxBreakdown): array
+	{
+		$byRate = array();
+		foreach ($taxBreakdown as $tax) {
+			if (($tax['typeCode'] ?? '') !== 'VAT') {
+				continue;
+			}
+			$rate = (string) price2num((float) ($tax['rateApplicablePercent'] ?? 0));
+			if (!isset($byRate[$rate])) {
+				$byRate[$rate] = array('basisAmount' => 0.0, 'calculatedAmount' => 0.0);
+			}
+			$byRate[$rate]['basisAmount'] += (float) ($tax['basisAmount'] ?? 0);
+			$byRate[$rate]['calculatedAmount'] += (float) ($tax['calculatedAmount'] ?? 0);
+		}
+
+		return $byRate;
+	}
+
+	/**
 	 * Whether two amounts differ by no more than the EXTENDED profile of the document tolerates.
 	 *
 	 * @param	float					$amount1		The amount of the invoice
@@ -372,24 +420,22 @@ class SupplierInvoiceHelper
 			}
 
 			$dolSupplierInvoiceVatDetails = $details['vat_by_rate'];
-			foreach ($parsedHeader['taxBreakdown'] as $taxDetailsByRate) {
-				if ($taxDetailsByRate['typeCode'] === 'VAT') {
-					$currentRate = (string) $taxDetailsByRate['rateApplicablePercent'];
-					if (array_key_exists($currentRate, $dolSupplierInvoiceVatDetails)) {
-						$dolVatAmount = $dolSupplierInvoiceVatDetails[$currentRate]['vat_amount'];
-						$dolVatBasis = $dolSupplierInvoiceVatDetails[$currentRate]['vat_basis_amount'];
+			foreach (self::vatBreakdownByRate($parsedHeader['taxBreakdown']) as $currentRate => $taxDetailsByRate) {
+				$currentRate = (string) $currentRate;
+				if (array_key_exists($currentRate, $dolSupplierInvoiceVatDetails)) {
+					$dolVatAmount = $dolSupplierInvoiceVatDetails[$currentRate]['vat_amount'];
+					$dolVatBasis = $dolSupplierInvoiceVatDetails[$currentRate]['vat_basis_amount'];
 
-						if (!self::areAmountsEqual($dolVatBasis, $taxDetailsByRate['basisAmount'])
-							&& !self::withinExtendedTolerance($dolVatBasis, $taxDetailsByRate['basisAmount'], $parsedHeader, $currentRate)) {
-							$amountErrors[$calculationRule][] = $langs->trans('SupplierInvoiceComparisonVatBasisDifference', $currentRate, $taxDetailsByRate['basisAmount'], $dolVatBasis);
-						}
-						if (!self::areAmountsEqual($dolVatAmount, $taxDetailsByRate['calculatedAmount'])
-							&& !self::withinExtendedTolerance($dolVatAmount, $taxDetailsByRate['calculatedAmount'], $parsedHeader, $currentRate)) {
-							$amountErrors[$calculationRule][] = $langs->trans('SupplierInvoiceComparisonVatRateDifference', $currentRate, $taxDetailsByRate['calculatedAmount'], $dolVatAmount);
-						}
-					} else {
-						$amountErrors[$calculationRule][] = $langs->trans('SupplierInvoiceComparisonVatRateNotFound', $currentRate);
+					if (!self::areAmountsEqual($dolVatBasis, $taxDetailsByRate['basisAmount'])
+						&& !self::withinExtendedTolerance($dolVatBasis, $taxDetailsByRate['basisAmount'], $parsedHeader, $currentRate)) {
+						$amountErrors[$calculationRule][] = $langs->trans('SupplierInvoiceComparisonVatBasisDifference', $currentRate, $taxDetailsByRate['basisAmount'], $dolVatBasis);
 					}
+					if (!self::areAmountsEqual($dolVatAmount, $taxDetailsByRate['calculatedAmount'])
+						&& !self::withinExtendedTolerance($dolVatAmount, $taxDetailsByRate['calculatedAmount'], $parsedHeader, $currentRate)) {
+						$amountErrors[$calculationRule][] = $langs->trans('SupplierInvoiceComparisonVatRateDifference', $currentRate, $taxDetailsByRate['calculatedAmount'], $dolVatAmount);
+					}
+				} else {
+					$amountErrors[$calculationRule][] = $langs->trans('SupplierInvoiceComparisonVatRateNotFound', $currentRate);
 				}
 			}
 
@@ -753,6 +799,17 @@ class SupplierInvoiceHelper
 		// too. Nothing is attached in the ordinary case and the sums are zero (issue #948).
 		$deposits = self::linkedDepositTotals((int) $invoice->id);
 		$sign = self::documentSign($invoice, $announcedTtc);
+
+		// Method 1 (XP Z12-014 3.2.19 option 1): when the deposit is deducted through a negative reprise
+		// line (EXT-FR-FE-BG-06), BT-110 and BT-112 are already net of the deposit and BT-113 is zero.
+		// Compare the stored invoice totals directly before adding the linked deposit back for Method 2.
+		if ($deposits['ttc'] > 0
+			&& ($announcedPrepaid === null || einvoicingAmountsEqual((float) $announcedPrepaid, 0.0))
+			&& einvoicingAmountsEqual($sign * (float) $invoice->total_tva, (float) $announcedTva)
+			&& einvoicingAmountsEqual($sign * (float) $invoice->total_ttc, (float) $announcedTtc)) {
+			return true;
+		}
+
 		$invoiceTva = $sign * ((float) $invoice->total_tva + $deposits['tva']);
 		$invoiceTtc = $sign * ((float) $invoice->total_ttc + $deposits['ttc']);
 
@@ -1398,7 +1455,7 @@ class SupplierInvoiceHelper
 
 		$langs->loadLangs(array('bills', 'einvoicing@einvoicing'));
 
-		$action = $langs->trans('CheckTheSupplierInvoicesCarryingTheReference', $ref);
+		$action = $langs->transnoentitiesnoconv('CheckTheSupplierInvoicesCarryingTheReference', dol_escape_htmltag((string) $ref));
 		$action .= ' <a class="butAction small smallpaddingimp nomarginleft" href="' . DOL_URL_ROOT . '/fourn/facture/list.php?search_refsupplier=' . urlencode((string) $ref) . '&socid=' . $socId . '" target="_blank">';
 		$action .= '<i class="fas fa-search"></i> ';
 		$action .= $langs->trans('ModifySupplierInvoice');
@@ -1408,7 +1465,7 @@ class SupplierInvoiceHelper
 			'res' => -1,
 			'postponeflow' => 1,
 			'message' => self::refLookupErrorMessage($code, $ref, $context),
-			'businessmessage' => $langs->trans('CantResolveReferenceOfTheImportedInvoice', $documentno, (string) $ref),
+			'businessmessage' => $langs->transnoentitiesnoconv('CantResolveReferenceOfTheImportedInvoice', dol_escape_htmltag($documentno), dol_escape_htmltag((string) $ref)),
 			'actioncode' => 'LINKED_INVOICE_LOOKUP_FAILED',
 			'actionurl' => 'none',
 			'actiondata' => array('supplierref' => (string) $ref, 'linkedref' => $documentno, 'socid' => $socId),

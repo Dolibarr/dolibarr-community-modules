@@ -675,7 +675,7 @@ class ActionsHelloAsso extends CommonHookActions  // @phan-suppress-current-line
 						$jsontosenddata = '{
 							"totalAmount": '.$amount.',
 							"initialAmount": '.$amount.',
-							"itemName": "'.dol_escape_js($ref).'",
+							"itemName": "'.dol_escape_js($ref, 2).'",
 							"backUrl": "'.$urlback.'&typereturn=back",
 							"returnUrl": "'.$urlback.'&typereturn=return",
 							"errorUrl": "'.$urlback.'&typereturn=error",
@@ -684,22 +684,22 @@ class ActionsHelloAsso extends CommonHookActions  // @phan-suppress-current-line
 						if (!empty($payerarray)) {
 							$jsontosenddata .= '
 									"payer": {
-										'.(!empty($payerarray['firstName']) ? '"firstName": "'.dol_escape_js($payerarray['firstName']).'",' : '').'
-										'.(!empty($payerarray['lastName']) ? '"lastName": "'.dol_escape_js($payerarray['lastName']).'",' : '').'
-										'.(!empty($payerarray['email']) ? '"email": "'.dol_escape_js($payerarray['email']).'",' : '').'
-										'.(!empty($payerarray['dateOfBirth']) ? '"dateOfBirth": "'.dol_escape_js($payerarray['dateOfBirth']).'",' : '').'
-										'.(!empty($payerarray['address']) ? '"address": "'.dol_escape_js($payerarray['address']).'",' : '').'
-										'.(!empty($payerarray['city']) ? '"city": "'.dol_escape_js($payerarray['city']).'",' : '').'
-										'.(!empty($payerarray['zipCode']) ? '"zipCode": "'.dol_escape_js($payerarray['zipCode']).'",' : '').'
-										'.(!empty($payerarray['country']) ? '"country": "'.dol_escape_js($payerarray['country']).'",' : '').'
-										'.(!empty($payerarray['companyName']) ? '"companyName": "'.dol_escape_js($payerarray['companyName']).'",' : '').'
+										'.(!empty($payerarray['firstName']) ? '"firstName": "'.dol_escape_js($payerarray['firstName'], 2).'",' : '').'
+										'.(!empty($payerarray['lastName']) ? '"lastName": "'.dol_escape_js($payerarray['lastName'], 2).'",' : '').'
+										'.(!empty($payerarray['email']) ? '"email": "'.dol_escape_js($payerarray['email'], 2).'",' : '').'
+										'.(!empty($payerarray['dateOfBirth']) ? '"dateOfBirth": "'.dol_escape_js($payerarray['dateOfBirth'], 2).'",' : '').'
+										'.(!empty($payerarray['address']) ? '"address": "'.dol_escape_js($payerarray['address'], 2).'",' : '').'
+										'.(!empty($payerarray['city']) ? '"city": "'.dol_escape_js($payerarray['city'], 2).'",' : '').'
+										'.(!empty($payerarray['zipCode']) ? '"zipCode": "'.dol_escape_js($payerarray['zipCode'], 2).'",' : '').'
+										'.(!empty($payerarray['country']) ? '"country": "'.dol_escape_js($payerarray['country'], 2).'",' : '').'
+										'.(!empty($payerarray['companyName']) ? '"companyName": "'.dol_escape_js($payerarray['companyName'], 2).'",' : '').'
 									},';
 						}
 						$jsontosenddata .= '
 							"metadata": {
-								"source": "'.dol_escape_js($source).'",
-								"ref": "'.dol_escape_js($ref).'",
-								"ip": "'.dol_escape_js(getUserRemoteIP()).'"
+								"source": "'.dol_escape_js($source, 2).'",
+								"ref": "'.dol_escape_js($ref, 2).'",
+								"ip": "'.dol_escape_js(getUserRemoteIP(), 2).'"
 							}';
 						$jsontosenddata .= '}';
 						//var_dump($jsontosenddata);exit;

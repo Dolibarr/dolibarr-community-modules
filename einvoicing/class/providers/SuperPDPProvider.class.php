@@ -63,6 +63,23 @@ class SuperPDPProvider extends AbstractPDPProvider
 	const MAX_SYNC_BATCHES = 50;
 
 	/**
+	 * Host of the SuperPDP API.
+	 *
+	 * @const string
+	 */
+	const API_HOST = 'api.superpdp.tech';
+
+	/**
+	 * Host of EU PROXY, a reverse proxy of the SuperPDP API run by SuperPDP outside the perimeter of the
+	 * Plateforme Agréée. The SuperPDP servers refuse any IP address outside the European Union (geographic
+	 * IP filtering required of a Plateforme Agréée); EU PROXY takes traffic from anywhere and serves the
+	 * same paths, so using it is only a host swap. See https://euproxy.superpdp.tech
+	 *
+	 * @const string
+	 */
+	const EUPROXY_HOST = 'euproxy.superpdp.tech';
+
+	/**
 	 * Constructor
 	 *
 	 * Load setup properties and last token.
@@ -105,8 +122,19 @@ class SuperPDPProvider extends AbstractPDPProvider
 
 			$this->config['client_id'] = dolibarr_get_const($db, 'EINVOICING_SUPERPDP_CLIENT_ID'.($envislive ? '_PROD' : ''), $entitymaster);
 			$this->config['client_secret'] = dolibarr_get_const($db, 'EINVOICING_SUPERPDP_CLIENT_SECRET'.($envislive ? '_PROD' : ''), $entitymaster);
-			$this->config['dol_prefix'] = dolibarr_get_const($db, 'EINVOICING_SUPERPDP_CLIENT_ID', $entitymaster) == 'SUPERPDPViaPartner' ? 'EINVOICING_SUPERPDPVIAPARTNER' : 'EINVOICING_SUPERPDP';
+			// The provider kind is held by EINVOICING_PDP, not by the client id: the token of a via-partner master is stored under its own prefix.
+			$this->config['dol_prefix'] = dolibarr_get_const($db, 'EINVOICING_PDP', $entitymaster) == 'SUPERPDPViaPartner' ? 'EINVOICING_SUPERPDPVIAPARTNER' : 'EINVOICING_SUPERPDP';
 			$this->config['live'] = $envislive;
+		}
+
+		// A server outside the European Union cannot reach api.superpdp.tech: send every call through EU PROXY.
+		// The setting describes where the server is, so a slave entity also follows the master's choice.
+		$useeuproxy = getDolGlobalInt('EINVOICING_SUPERPDP_EUPROXY');
+		if (!$useeuproxy && isModEnabled('multicompany') && getDolGlobalInt("EINVOICING_MULTICOMPANY_USE_MASTER_SETUP")) {
+			$useeuproxy = (int) dolibarr_get_const($db, 'EINVOICING_SUPERPDP_EUPROXY', getDolGlobalInt("EINVOICING_MULTICOMPANY_USE_MASTER_SETUP"));
+		}
+		if ($useeuproxy) {
+			$this->config = self::applyEuProxy($this->config);
 		}
 
 		// Default mode
@@ -214,8 +242,9 @@ class SuperPDPProvider extends AbstractPDPProvider
 				$urltoshow = $langs->trans("EINVOICING_LINK_CREATE_ACCOUNTVia", getDolGlobalString("EINVOICING_SUPERPDP_VIAPARTNER"));
 
 				if (empty($tokenData['token'])) {
+					// No account created yet: this is a legal requirement in France, so show it as a warning, not as a simple info
 					$this->helpToGetCredentials = str_replace('{s1}', '<br><br><center>' . img_picto('', 'url', 'class="pictofixedwidth"') . '<a href="' . $urltogeneratetoken . '" target="_new">' . $urltoshow . '</a></center>', $this->helpToGetCredentials);
-					$this->helpToGetCredentials = '<div class="formborderx info">' . $this->helpToGetCredentials . '</div>';
+					$this->helpToGetCredentials = '<div class="formborderx warning">' . $this->helpToGetCredentials . '</div>';
 				} else {
 					$this->helpToGetCredentials = '<div class="green greenborder">';
 					$this->helpToGetCredentials .= '<center>';
@@ -368,6 +397,15 @@ class SuperPDPProvider extends AbstractPDPProvider
 				$item->cssClass = 'minwidth500';
 			}
 		}
+
+		// EU PROXY: one switch, not a free URL field. The proxy serves the same paths as the API, so only the
+		// host changes, and a free field would let the client secret and the tokens be sent to any host.
+		// Not prefixed: it says where this server is, whichever SuperPDP mode is used (own account, via partner or proxy instance).
+		$item = $formSetup->newItem('EINVOICING_SUPERPDP_EUPROXY')->setAsYesNo();
+		$item->nameText = $langs->trans('EINVOICING_SUPERPDP_EUPROXY');
+		$item->helpText = $langs->transnoentities('EINVOICING_SUPERPDP_EUPROXY_HELP', self::API_HOST, self::EUPROXY_HOST);
+		$item->defaultFieldValue = '0';
+		$item->cssClass = 'minwidth500';
 
 		// API_KEY
 		//$item = $formSetup->newItem($prefix . 'API_KEY'.(getDolGlobalInt('EINVOICING_LIVE') ? '_PROD' : ''));
@@ -665,6 +703,27 @@ class SuperPDPProvider extends AbstractPDPProvider
 
 		// No refresh token (e.g. Client Credentials grant, which issues none) or refresh failed: re-authenticate.
 		return $this->getAccessToken();
+	}
+
+	/**
+	 * Point the SuperPDP API URLs of a provider configuration at EU PROXY.
+	 *
+	 * Only the host of the API URLs changes, paths are kept. Any other entry (provider_url, credentials...)
+	 * is left as it is.
+	 *
+	 * @param	array<string,mixed>	$config		Provider configuration, as built by the constructor
+	 * @return	array<string,mixed>				The same configuration, its API URLs on EU PROXY
+	 */
+	public static function applyEuProxy($config)
+	{
+		$urlkeys = array('prod_auth_url', 'test_auth_url', 'prod_api_url', 'test_api_url', 'ap_api_url', 'prod_afnor_directory_url', 'test_afnor_directory_url');
+		foreach ($urlkeys as $key) {
+			if (!empty($config[$key]) && is_string($config[$key])) {
+				$config[$key] = str_replace('://'.self::API_HOST.'/', '://'.self::EUPROXY_HOST.'/', $config[$key]);
+			}
+		}
+
+		return $config;
 	}
 
 	/**
@@ -1506,6 +1565,11 @@ class SuperPDPProvider extends AbstractPDPProvider
 				'status_code' => $status_code,
 				'response' => 'Error ' . $status_code . ' - ' . (string) $content
 			);
+			if ((string) $content === '' && !empty($response['curl_error_no'])) {
+				// No answer from the access point (host name not resolved, connection refused...): the curl error
+				// is the only cause, and the call log must show it rather than a bare HTTP code.
+				$returnarray['response'] .= self::describeCurlError($response);
+			}
 			if (!empty($response['curl_error_no'])) {
 				$returnarray['curl_error_no'] = $response['curl_error_no'];
 			}
@@ -1919,7 +1983,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 			$response = $this->callApi($resource, "POST", json_encode($params), array('Request-Id' => $uuid), ($batchNumber == 1 ? "synchronization" : ""));
 
 			if ($response['status_code'] != 200) {
-				$errormessage = "Failed to retrieve flows for synchronization." . ' (HTTP ' . $response['status_code'] . ')';
+				$errormessage = "Failed to retrieve flows for synchronization." . ' (' . self::describeFailedCall($response) . ')';
 				$this->errors[] = $errormessage;
 				$results_messages[] = $errormessage;
 				$error_messages[] = $errormessage;
@@ -2012,12 +2076,12 @@ class SuperPDPProvider extends AbstractPDPProvider
 								'action' => $res['action'],
 								// A postponed flow says itself what happened when it can: only the caller knows
 								// whether the document was unreadable or referenced an invoice that is missing.
-								'businessmessage' => (empty($res['businessmessage']) ? $langs->trans("CantReadTheDocumentOfTheImportedInvoice", $flow['flowId']) : $res['businessmessage'])
-									. $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help')
+								'businessmessage' => (empty($res['businessmessage']) ? $langs->transnoentitiesnoconv("CantReadTheDocumentOfTheImportedInvoice", dol_escape_htmltag((string) $flow['flowId'])) : $res['businessmessage'])
+									. $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help')
 							);
 
 							dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " postponed: " . $res['message'], LOG_WARNING, 0, "_einvoicing");
-							$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . $res['message'];
+							$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . einvoicingSafeMessageHtml((string) $res['message']);
 
 							$postponedFlows++;
 							continue;
@@ -2034,7 +2098,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 							);
 							// Some error return directly the business action to do.
 							if (!empty($res['businessmessage'])) {
-								$actions[$rescode]['businessmessage'] = $res['businessmessage'] . $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
+								$actions[$rescode]['businessmessage'] = $res['businessmessage'] . $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 							}
 
 							// Complete the $actions array with the Business error message for common known cases.
@@ -2051,22 +2115,22 @@ class SuperPDPProvider extends AbstractPDPProvider
 										}
 										$infostring .= ($infostring ? ', ' : '');
 										$infostring .= $langs->transnoentitiesnoconv($transdatakey);
-										$infostring .= ': '.$dataval;
+										$infostring .= ': '.dol_escape_htmltag((string) $dataval);
 									}
 								}
-								$actions[$rescode]['businessmessage'] = $langs->trans("CantFindThirdpartyFromTheImportedInvoice", $infostring);
+								$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("CantFindThirdpartyFromTheImportedInvoice", $infostring);
 								// Add technical message in tooltip on the picto
-								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
+								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 							}
 							if ($rescode == 'THIRDPARTY_DUPLICATE_VAT') {
-								$actions[$rescode]['businessmessage'] = $langs->trans("SuppliersWithDuplicateVATCode", $res['actiondata']['vatnumber'] ?? '');
+								$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("SuppliersWithDuplicateVATCode", dol_escape_htmltag((string) ($res['actiondata']['vatnumber'] ?? '')));
 								// Add technical message in tooltip on the picto
-								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
+								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 							}
 							if ($rescode == 'THIRDPARTY_DUPLICATE_SUPPLIER_CODE') {
-								$actions[$rescode]['businessmessage'] = $langs->trans("SuppliersWithDuplicateCode", $res['actiondata']['suppliercode'] ?? '');
+								$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("SuppliersWithDuplicateCode", dol_escape_htmltag((string) ($res['actiondata']['suppliercode'] ?? '')));
 								// Add technical message in tooltip on the picto
-								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
+								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 							}
 							if ($rescode == 'PRODUCT_NOT_FOUND') {
 								$langs->load("products");
@@ -2075,7 +2139,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 									$socid = $res['actiondata']['socid'];
 									$tmpthirdparty = new Societe($db);
 									$tmpthirdparty->fetch($socid);
-									$infostring .= $langs->transnoentitiesnoconv("Supplier") . ': ' . $tmpthirdparty->name;
+									$infostring .= $langs->transnoentitiesnoconv("Supplier") . ': ' . dol_escape_htmltag((string) $tmpthirdparty->name);
 								}
 								foreach ($res['actiondata'] ?? [] as $datakey => $dataval) {
 									if ($datakey && $dataval && in_array($datakey, array('supplierref', 'label'))) {
@@ -2088,12 +2152,12 @@ class SuperPDPProvider extends AbstractPDPProvider
 										}
 										$infostring .= ($infostring ? ', ' : '');
 										$infostring .= $langs->transnoentitiesnoconv($transdatakey);
-										$infostring .= ': '.$dataval;
+										$infostring .= ': '.dol_escape_htmltag((string) $dataval);
 									}
 								}
-								$actions[$rescode]['businessmessage'] = $langs->trans("CantFindProductFromTheImportedInvoice", $infostring);
+								$actions[$rescode]['businessmessage'] = $langs->transnoentitiesnoconv("CantFindProductFromTheImportedInvoice", $infostring);
 								// Add technical message in tooltip on the picto
-								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], 1, 'help', '', 0, 2, 'help');
+								$actions[$rescode]['businessmessage'] .= $form->textwithpicto('', "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']), 1, 'help', '', 0, 2, 'help');
 							}
 						}
 
@@ -2122,13 +2186,13 @@ class SuperPDPProvider extends AbstractPDPProvider
 							}
 							$syncPending->queueFromFlow($flow, $providershort, $rescode, ($res['message'] ?? ''), $manualactions, $user, ($res['action'] ?? ''), ($res['actiondata'] ?? array()));
 							dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " queued for manual action (" . $rescode . "), synchronization continues.", LOG_WARNING, 0, "_einvoicing");
-							$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " queued for manual action (" . $rescode . "): " . $res['message'] . "</span>";
+							$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " queued for manual action (" . $rescode . "): " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
 							$pendingQueued++;
 							continue;
 						}
 
 						dol_syslog(__METHOD__ . " Failed to synchronize flow " . $flow['flowId'] . ": " . $res['message'], LOG_DEBUG, 0, "_einvoicing");
-						$errormessage = "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . $res['message'];
+						$errormessage = "ERROR_SYNCFLOW - Failed to synchronize flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . einvoicingSafeMessageHtml((string) $res['message']);
 						$results_messages[] = $errormessage;
 						$error_messages[] = $errormessage;
 
@@ -2137,7 +2201,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 
 					// If res == 0, the flow is stored but not attached to an object: it is still a new flow, so count it as synced
 					if ($res['res'] == 0) {
-						$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " skipped: " . $res['message'] . "</span>";
+						$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " skipped: " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
 						$syncedFlows++;
 						//$lastsuccessfullSyncronizedFlow = $flow['flowId'];
 					}
@@ -2155,9 +2219,10 @@ class SuperPDPProvider extends AbstractPDPProvider
 
 					// A flow that finally synchronized (or now already exists) leaves the manual-action queue.
 					// When an incoming flow created a supplier invoice, keep the link to it for traceability.
+					// 'res' is a status, not an id: the invoice is the one booked on the flow's document.
 					if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE') && $res['res'] >= 0) {
-						$resolvedElementType = ((($flow['flowDirection'] ?? '') === 'In') ? 'invoice_supplier' : '');
-						$syncPending->resolveByFlowId($flow['flowId'], $providershort, $user, $resolvedElementType, ($res['res'] > 0 ? (int) $res['res'] : 0));
+						$resolvedElementId = ((($flow['flowDirection'] ?? '') === 'In') ? $this->findSupplierInvoiceByFlowId((string) $flow['flowId']) : 0);
+						$syncPending->resolveByFlowId($flow['flowId'], $providershort, $user, ($resolvedElementId > 0 ? 'invoice_supplier' : ''), $resolvedElementId);
 					}
 				} catch (Exception $e) {
 					$errormessage = "Exception occurred while synchronizing flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . dol_escape_htmltag($e->getMessage());
@@ -2484,7 +2549,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 					return array(
 						'res' => -1,
 						'postponeflow' => 1,
-						'message' => $errorcode . " No document this module can read for SupplierInvoice flow (flowId: " . $flowId . ") - " . implode(' | ', $importable['attempts']),
+						'message' => $errorcode . " No document this module can read for SupplierInvoice flow (flowId: " . dol_escape_htmltag((string) $flowId) . ") - " . implode(' | ', $importable['attempts']),
 						'actioncode' => 'CONVERSION_FORMAT_NOT_SUPPORTED',
 						'actionurl' => '',
 						'action' => $action,
@@ -2523,7 +2588,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 					if ($res['res'] < 0) {
 						$retarray = array(
 							'res' => -1,
-							'message' => "Failed to create supplier invoice from E-invoice document for flowId: " . $flowId . ". " . $res['message']
+							'message' => "Failed to create supplier invoice from E-invoice document for flowId: " . dol_escape_htmltag((string) $flowId) . ". " . einvoicingSafeMessageHtml((string) $res['message'])
 						);
 						$retarray['actioncode'] = $res['actioncode'] ?? null;
 						$retarray['actionurl'] = $res['actionurl'] ?? null;
@@ -2564,7 +2629,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 
 						//return array('res' => 0, 'message' => "supplier invoice already exists for flowId: " . $flowId . ". " . $res['message']);
 						$returnRes = 1;		// If invoice did already exists, we process one more line from list of flows, so we must return 1, even if nothing was done.
-						$returnMessage = "Supplier invoice " . $supplierInvoiceObj->ref . " created or already existing for flowId: " . $flowId . ". " . $res['message'];
+						$returnMessage = "Supplier invoice " . $supplierInvoiceObj->ref . " created or already existing for flowId: " . dol_escape_htmltag((string) $flowId) . ". " . einvoicingSafeMessageHtml((string) $res['message']);
 					}
 				} catch (Exception $e) {
 					$exceptionmessage = $e->getMessage();
@@ -2624,7 +2689,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 						'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 						'actionurl' => '',
 						'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-						'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+						'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 					);
 				}
 				$cdarXml = $flowResponse['response'];
@@ -2673,11 +2738,11 @@ class SuperPDPProvider extends AbstractPDPProvider
 						return array(
 							'res' => -1,
 							'postponeflow' => 1,
-							'message' => "FlowId " . $flowId . " - Failed to fetch customer invoice using CDAR IssuerAssignedID/ref: " . $issuerAssignedID,
+							'message' => "FlowId " . dol_escape_htmltag((string) $flowId) . " - Failed to fetch customer invoice using CDAR IssuerAssignedID/ref: " . dol_escape_htmltag((string) $issuerAssignedID),
 							'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 							'actionurl' => '',
 							'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-							'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+							'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 						);
 					}
 					if ($factureObj->entity && $factureObj->entity != $conf->entity) {
@@ -2738,7 +2803,7 @@ class SuperPDPProvider extends AbstractPDPProvider
 									'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 									'actionurl' => '',
 									'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-									'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+									'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 								);
 							}
 						} else {
@@ -2818,11 +2883,11 @@ class SuperPDPProvider extends AbstractPDPProvider
 					return array(
 						'res' => -1,
 						'postponeflow' => 1,
-						'message' => "FlowId " . $flowId . " - Error processing CDAR document - " . $e->getMessage(),
+						'message' => "FlowId " . dol_escape_htmltag((string) $flowId) . " - Error processing CDAR document - " . dol_escape_htmltag($e->getMessage()),
 						'actioncode' => 'CANT_RECORD_SENT_INVOICE_LIFECYCLE_STATUS',
 						'actionurl' => '',
 						'action' => $langs->trans('CheckSyncLogCantRecordSentInvoiceStatus'),
-						'businessmessage' => $langs->trans('CantRecordTheStatusOfTheInvoiceYouSent', $flowId)
+						'businessmessage' => $langs->transnoentitiesnoconv('CantRecordTheStatusOfTheInvoiceYouSent', dol_escape_htmltag((string) $flowId))
 					);
 				}
 

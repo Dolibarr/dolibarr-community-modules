@@ -1662,3 +1662,96 @@ function einvoicingIsActiveUntdid4451Code($db, $code, $entity, array $excludedCo
 	$db->free($resql);
 	return $valid;
 }
+
+
+/**
+ * Escape a message that can contain values read from a received e-invoice.
+ *
+ * Keeps only the plain line and bold tags so the layout of the messages the module builds
+ * is preserved, and escapes everything else, tags included, so a value the sender of an
+ * e-invoice controls can never run markup in the back office. Legacy rows stored before
+ * the escaping was added at the source are rendered inert by the same pass.
+ *
+ * @param  string $stringtoescape Message to escape, may or may not be already escaped at its source
+ * @return string                 Safe HTML text
+ */
+function einvoicingSafeMessageHtml($stringtoescape)
+{
+	$stringtoescape = (string) $stringtoescape;
+	if ($stringtoescape === '') {
+		return '';
+	}
+
+	// Protect the tags we keep so they are not seen as markup to escape, and restore them once
+	// the rest of the content is escaped. Every <br> variant (with or without attributes) is normalized
+	// to the plain tag: an attribute on a kept tag would pass dol_escape_htmltag() untouched.
+	// The 'br' list is given to dol_escape_htmltag() for its entity protection, so a value already
+	// escaped at its source is not encoded twice; no real <br> remains at that point anyway.
+	$protected = preg_replace('/<br\b[^>]*>/i', '__EINVKEEPBR__', $stringtoescape);
+	$protected = str_replace(array('<b>', '</b>'), array('__EINVKEEPB__', '__EINVKEEPENDB__'), $protected);
+
+	$escaped = dol_escape_htmltag($protected, 0, 0, 'br', 0, 1);
+
+	return str_replace(
+		array('__EINVKEEPBR__', '__EINVKEEPB__', '__EINVKEEPENDB__'),
+		array('<br>', '<b>', '</b>'),
+		$escaped
+	);
+}
+
+/**
+ * Fully escape a safe HTML text for a title="" attribute.
+ *
+ * The core tooltip library reads the title attribute back and renders its content as HTML,
+ * so the value must be einvoicingSafeMessageHtml() first and also escape the quotes that
+ * would break out of the attribute.
+ *
+ * @param  string $stringtoescape Safe HTML text (output of einvoicingSafeMessageHtml())
+ * @return string                  Value usable inside a title attribute
+ */
+function einvoicingHtmlForAttribute($stringtoescape)
+{
+	return str_replace(array('"', "'"), array('&quot;', '&#39;'), einvoicingSafeMessageHtml($stringtoescape));
+}
+
+/**
+ * Keep only the links the module can vouch for in an action URL.
+ *
+ * The manual-action queue stores URLs that pages print back into href attributes: a URL is
+ * accepted only when it is absolute http(s), or relative to the instance, so a scheme like
+ * javascript:, data: or vbscript:, including one hidden behind entities, control characters
+ * or a protocol-relative //host, is refused.
+ *
+ * @param  string $url URL to check
+ * @return string      The URL when it is safe, '#' when it is not
+ */
+function einvoicingSafeLinkUrl($url)
+{
+	$url = trim((string) $url);
+	if ($url === '') {
+		return '#';
+	}
+
+	// A scheme can be hidden behind entities or split by control characters and spaces: browsers
+	// normalize both, so decode and strip them before looking at what the scheme really is.
+	$normalized = preg_replace('/[\x00-\x20]+/', '', rawurldecode(html_entity_decode($url, ENT_COMPAT, 'UTF-8')));
+	$normalized = dol_strtolower($normalized);
+
+	if (preg_match('/^https?:\/\//', $normalized)) {
+		return $url;
+	}
+	// Site-relative path, but not a protocol-relative //host
+	if (substr($normalized, 0, 1) === '/' && substr($normalized, 0, 2) !== '//') {
+		return $url;
+	}
+	// A protocol-relative //host is a page on another origin: refuse it
+	if (substr($normalized, 0, 2) === '//') {
+		return '#';
+	}
+	// Relative path or query with no scheme at all
+	if (!preg_match('/^[a-z][a-z0-9+.\-]*:/', $normalized)) {
+		return $url;
+	}
+
+	return '#';
+}

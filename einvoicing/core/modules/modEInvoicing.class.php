@@ -169,6 +169,10 @@ class modEInvoicing extends DolibarrModules
 		$this->need_dolibarr_version = array(18, -3); // Minimum version of Dolibarr required by module
 		// $this->max_dolibarr_version = array(19, -3); // Maximum version of Dolibarr required by module
 		$this->need_javascript_ajax = 0;
+		if (property_exists($this, 'need_setup')) {
+			// @phan-suppress-next-line PhanUndeclaredProperty (declared only by newer Dolibarr cores)
+			$this->need_setup = 1; // The module can't work without a setup (show warning WarningModuleNeedSetup after activation)
+		}
 
 		// Messages at activation
 		$this->warnings_activation = array(); 		// Warning to show when we activate module. array('always'='text') or array('FR'='textfr','MX'='textmx'...)
@@ -277,7 +281,7 @@ class modEInvoicing extends DolibarrModules
 		/* BEGIN MODULEBUILDER DICTIONARIES */
 		$this->dictionaries = array(
 			'langs' => 'einvoicing@einvoicing',
-			'tabname' => array(MAIN_DB_PREFIX.'c_einvoicing_untdid4451',),
+			'tabname' => array('c_einvoicing_untdid4451',),
 			'tablib' => array('EInvoicingUntdidDictionary',),
 			'tabsql' => array('SELECT f.rowid as rowid, f.code, f.label, f.active FROM '.MAIN_DB_PREFIX.'c_einvoicing_untdid4451 as f'),
 			'tabsqlsort' => array('code ASC',),
