@@ -1580,6 +1580,27 @@ class SupplierInvoiceHelperTest extends CommonClassTest
 	}
 
 	/**
+	 * A category O group without rate stands at 0, and groups sharing a rate are summed (issue #1248).
+	 *
+	 * @return	void
+	 */
+	public function testTheVatBreakdownIsSummedPerRate()
+	{
+		$byRate = SupplierInvoiceHelper::vatBreakdownByRate(array(
+			array('typeCode' => 'VAT', 'categoryCode' => 'O', 'rateApplicablePercent' => null, 'basisAmount' => 50.0, 'calculatedAmount' => 0.0),
+			array('typeCode' => 'VAT', 'categoryCode' => 'E', 'rateApplicablePercent' => 0.0, 'basisAmount' => 30.0, 'calculatedAmount' => 0.0),
+			array('typeCode' => 'VAT', 'categoryCode' => 'S', 'rateApplicablePercent' => 20.0, 'basisAmount' => 100.0, 'calculatedAmount' => 20.0),
+			array('typeCode' => 'VAT', 'categoryCode' => 'S', 'rateApplicablePercent' => 5.5, 'basisAmount' => 10.0, 'calculatedAmount' => 0.55),
+			array('typeCode' => 'OTHER', 'rateApplicablePercent' => 20.0, 'basisAmount' => 999.0, 'calculatedAmount' => 99.0),
+		));
+
+		$this->assertSame(array('0', '20', '5.5'), array_map('strval', array_keys($byRate)), 'keyed as price2num() writes the rates of the invoice');
+		$this->assertEquals(80.0, $byRate['0']['basisAmount'], 'O without rate and E at 0 are one total');
+		$this->assertEquals(100.0, $byRate['20']['basisAmount'], 'a tax other than VAT is left out');
+		$this->assertEquals(0.55, $byRate['5.5']['calculatedAmount']);
+	}
+
+	/**
 	 * Method 1 deposit deduction (XP Z12-014 3.2.19 option 1): a deposit reprise line leaves
 	 * BT-110 and BT-112 already net of the deposit and BT-113 equal to 0, while Method 2
 	 * announces totals before deduction and BT-113 equal to the deposit.
