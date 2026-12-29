@@ -79,6 +79,9 @@ class EInvoicingTriggersTest extends CommonClassTest
 	/** @var array<string,?string> Setup of the instance a test changed, given back by tearDown() */
 	private $savedConsts = array();
 
+	/** @var ?string Country of the company before a test set it, given back by tearDown() */
+	private $savedCountry = null;
+
 	/**
 	 * Forget the field of the form between two tests, so a test never reads what another one posted.
 	 *
@@ -86,7 +89,7 @@ class EInvoicingTriggersTest extends CommonClassTest
 	 */
 	protected function tearDown(): void
 	{
-		global $conf;
+		global $conf, $mysoc;
 
 		unset($_POST['routing_product_id']);
 		unset($_POST['routing_product_id_shown']);
@@ -104,6 +107,10 @@ class EInvoicingTriggersTest extends CommonClassTest
 			}
 		}
 		$this->savedConsts = array();
+		if ($this->savedCountry !== null) {
+			$mysoc->country_code = $this->savedCountry;
+			$this->savedCountry = null;
+		}
 
 		parent::tearDown();
 	}
@@ -816,9 +823,14 @@ class EInvoicingTriggersTest extends CommonClassTest
 	 */
 	private function serviceInvoice($flowId, $syncStatus = EInvoicing::STATUS_AWAITING_VALIDATION)
 	{
-		global $db;
+		global $db, $mysoc;
 
 		// The record is read for the platform of the setup, and the scope must not depend on the instance
+		// (the demo database of some cores has its company outside France)
+		if ($this->savedCountry === null) {
+			$this->savedCountry = (string) $mysoc->country_code;
+		}
+		$mysoc->country_code = 'FR';
 		$this->setConst('EINVOICING_PDP', 'SUPERPDP');
 		$this->setConst('EINVOICING_SKIP_B2C', '0');
 		$this->setConst('EINVOICING_USE_BILLING_CONTACT_AS_BUYER', '0');
