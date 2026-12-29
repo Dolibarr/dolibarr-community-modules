@@ -92,6 +92,13 @@ runs:
                WHERE table_schema = DATABASE() AND table_name LIKE 'llx_%_extrafields'
                  AND is_nullable = 'NO' AND column_name NOT IN ('rowid', 'fk_object');" \
           | mysql --host "$DB_HOST" --port "$DB_PORT" -u"$DB_USER" -p"$DB_PASSWORD" "$DB_NAME"
+        # From 21 the core stores the IBAN encrypted, and its install and migration size the column for
+        # it (varchar(100)). The demo dump of 21 still has varchar(80), from an earlier step of that
+        # migration: an IBAN written with spaces then no longer fits once encrypted. Align it.
+        if [ "$major" -ge 21 ]; then
+          mysql --host "$DB_HOST" --port "$DB_PORT" -u"$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" \
+            -e "ALTER TABLE llx_societe_rib MODIFY COLUMN iban_prefix varchar(100);"
+        fi
         # The demo enables supplier invoices but never numbers them, and a numbering module is what
         # FactureFournisseur::create() asks for first: without it the import of a received document
         # fails with no message at all. Any instance that receives invoices has one set.
