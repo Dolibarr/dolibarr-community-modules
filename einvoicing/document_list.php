@@ -378,8 +378,8 @@ if (!$isSlaveEntity && getDolGlobalString('EINVOICING_PDP')) {
 // The sync creates supplier invoices and vendors: reading the list is not enough to run it.
 if ($action == 'confirm_sync' && !$isSlaveEntity && $permissiontoadd && getDolGlobalString('EINVOICING_PDP') && $confirm == 'yes') {
 	if (isset($provider)) {
-		// Sync all flows
-		$sync_result = $provider->syncFlows($syncFromDate, $maxflows);
+		// Sync all flows, one run at a time: the scheduled job may be running
+		$sync_result = $provider->syncFlowsLocked($syncFromDate, $maxflows);
 
 		if (!empty($sync_result['syncedFlows']) && $sync_result['syncedFlows'] > 0) {
 			setEventMessages($langs->trans("DocumentsSyncedSuccessfully", $sync_result['syncedFlows']), null, 'mesgs');
@@ -1081,6 +1081,9 @@ if ($action == 'confirm_sync' && getDolGlobalString('EINVOICING_PDP') && $confir
 					$cssclass = 'warning';
 					$sync_result['actions']['LIMIT_TOO_LOW'] = array('action' => $langs->trans("TryToIncreaseStartDateOrMax", $langs->transnoentitiesnoconv("maxNumberToProcess")));
 				}
+			} elseif (!empty($sync_result['alreadyrunning'])) {
+				// Nothing done: another run holds the lock and imports the same flows
+				$cssclass = 'warning';
 			} elseif (!empty($sync_result['actions'])) {
 				// The run went through, but some flows still need a manual action before they can be
 				// imported: keep the panel on a warning so the recommended actions below are not read

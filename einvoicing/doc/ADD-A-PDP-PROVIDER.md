@@ -159,7 +159,7 @@ Abstract, so the class does not load without them:
 | `sendStatusMessage($object, $statusCode, $reasonCode, $paymentData)` | `array{res:int,message:string}` | lifecycle of the e-invoice (received, rejected, cashed...) |
 | `sendSampleInvoice($onlymake = 0)` | array of messages, `0` on failure | setup page |
 | `validateEInvoiceFile($idinvoice, $filePath)` | `array{res:int,message:string}` | only when `has_validator` is 1 |
-| `syncFlows($syncFromDate = 0, $limit = 0)` | `array{res:int,messages:string[],totalFlows:?int,alreadyExist:int,syncedFlows:int,batchlimit:int,actions?:array,details?:string[],errors?:string[]}` | cron job and "Synchronize" button |
+| `syncFlows($syncFromDate = 0, $limit = 0)` | `array{res:int,messages:string[],totalFlows:?int,alreadyExist:int,syncedFlows:int,batchlimit:int,actions?:array,details?:string[],errors?:string[]}` | cron job and "Synchronize" button, through `syncFlowsLocked()` |
 | `syncFlow($flowId, $call_id = null)` | `array{res:int,message:string,action?:?string,actioncode?:string,actionurl?:string,actiondata?:array,allactiondata?:array,businessmessage?:string,postponeflow?:int}` | one flow of the synchronization |
 
 `syncFlows()`: the synchronization page and the cron read all of these keys; `res` ≤ 0 with `actions`
@@ -197,6 +197,9 @@ Fill `$helpToGetCredentials` (HTML shown above your block).
   (MySQL/MariaDB `GET_LOCK`, PostgreSQL advisory lock). Wrap your `refreshAccessToken()` in them when
   your platform issues single-use refresh tokens, and re-read the token with `fetchOAuthTokenDB()`
   once the lock is held: another process may already have rotated it;
+- `syncFlowsLocked()` runs `syncFlows()` under one lock per entity (`acquireSyncLock()` /
+  `releaseSyncLock()`), so the cron job, the "Synchronize" button and the retry of a pending flow never
+  import the same flow twice; a run that finds the lock taken returns at once with `alreadyrunning` = 1;
 - `logCall()` records an API call in `llx_einvoicing_call`, on an independent database connection so
   the trace survives a rollback, and redacts the secrets. Call it from your `callApi()` and the whole
   module gets a complete call log. It only logs a call given a non-empty `$callType`, so always pass
