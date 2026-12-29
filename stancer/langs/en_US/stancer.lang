@@ -545,7 +545,21 @@ StancerRefundSuccess = Refund completed successfully (ID: %s)
 StancerRefundError = Refund error: %s
 StancerRefundNoPaymentFound = No Stancer payment found for this invoice
 StancerRefundNoLinkedPayment = No Stancer payment linked to the original invoice
-StancerRefundAlreadyDone = A refund has already been processed for this amount
+StancerRefundAlreadyDone = Nothing left to refund on this credit note
+StancerRefundConfirmCreditNote = The customer is refunded by card, on the Stancer payment of the original invoice. Paid by card: %s. Already refunded at Stancer: %s. Left on the credit note: %s.
+StancerRefundRefundsUnknown = unknown (Stancer could not be read)
+StancerRefundPaymentToRefund = Payment to refund
+StancerRefundAmount = Amount to refund (%s)
+StancerRefundCancelOrder = Cancel order %s
+StancerRefundCreditNoteNotOpen = Only a validated credit note that is not paid yet can be refunded
+StancerRefundCurrencyNotSupported = Refund not available for a credit note in %s
+StancerRefundAmountOutOfRange = Amount %s refused: it must be above zero and at most what is left on the credit note (%s)
+StancerRefundAlreadyRunning = A refund of this credit note is already running, reload the page in a moment
+StancerRefundCannotReadRefunds = Stancer could not be read to check the refunds already made: nothing was refunded, try again in a moment
+StancerRefundOverPaid = Amount %s refused: this payment paid %s on the original invoice and %s has already been refunded at Stancer
+StancerRefundPaymentNote = Stancer refund %s of payment %s
+StancerRefundNotRecorded = The customer HAS been refunded at Stancer (%s) but the payment could not be recorded in Dolibarr (%s). Do not refund again: record the payment on the credit note by hand with this reference.
+StancerRefundOrderNotCancelled = Order %s could not be cancelled: %s
 
 # Propal (quote) payment
 STANCER_PROPAL_TITLE = Quote payments
