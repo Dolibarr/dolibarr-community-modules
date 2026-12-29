@@ -1804,13 +1804,13 @@ class CIIProtocol extends AbstractProtocol
 
 		$countryCode = trim((string) $supplierInvoice->thirdparty->country_code);
 		if (dol_strlen($countryCode) != 2 && !empty($supplierInvoice->thirdparty->country_id)) {
-			$countryCode = trim((string) dol_getIdFromCode($this->db, (int) $supplierInvoice->thirdparty->country_id, 'c_country', 'rowid', 'code'));
+			$countryCode = trim((string) dol_getIdFromCode($this->db, (string) ((int) $supplierInvoice->thirdparty->country_id), 'c_country', 'rowid', 'code'));
 		}
 		if (dol_strlen($countryCode) != 2) {
 			return array();
 		}
 
-		require_once DOL_DOCUMENT_ROOT.'/core/class/html.form.class.php';
+		require_once DOL_DOCUMENT_ROOT . '/core/class/html.form.class.php'; // @phpstan-ignore requireOnce.fileNotFound
 		$form = new Form($this->db);
 		$result = $form->load_cache_vatrates("'".$this->db->escape($countryCode)."'");
 		if ($result < 0) {

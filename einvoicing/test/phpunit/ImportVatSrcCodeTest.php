@@ -202,7 +202,7 @@ class ImportVatSrcCodeTest extends CommonClassTest
 
 		$sql = 'INSERT INTO '.$db->prefix().'c_tva ('.implode(', ', $columns).') VALUES ('.implode(', ', $values).')';
 		$result = $db->query($sql);
-		$this->assertTrue((bool) $result, $db->lasterror());
+		$this->assertTrue((bool) $result, (string) $db->lasterror());
 		$rowid = (int) $db->last_insert_id($db->prefix().'c_tva');
 		$this->assertGreaterThan(0, $rowid);
 		$this->createdVatRowIds[] = $rowid;
