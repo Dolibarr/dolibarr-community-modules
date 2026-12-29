@@ -20,7 +20,8 @@
  *      \file       test/phpunit/ActionsEInvoicingTest.php
  *      \ingroup    test
  *      \brief      PHPUnit test for the hooks of einvoicing/class/actions_einvoicing.class.php: the line
- *                  of the scheduled synchronization in the open elements dashboard of the home page.
+ *                  of the scheduled synchronization in the open elements dashboard of the home page, and
+ *                  the e-invoice of a transmitted invoice kept when its PDF is rebuilt.
  *      \remarks    To run this script as CLI: phpunit filename.php
  */
 
@@ -38,6 +39,8 @@ if (!file_exists($dolibarrHtdocs . '/master.inc.php')) {
 
 require_once $dolibarrHtdocs . '/master.inc.php';
 require_once DOL_DOCUMENT_ROOT . '/core/class/hookmanager.class.php';
+require_once DOL_DOCUMENT_ROOT . '/compta/facture/class/facture.class.php';
+dol_include_once('einvoicing/class/einvoicing.class.php');
 dol_include_once('einvoicing/class/actions_einvoicing.class.php');
 require_once __DIR__ . '/CommonClassTestCompat.inc.php';
 
@@ -194,5 +197,61 @@ class ActionsEInvoicingTest extends CommonClassTest
 		$hooks = new ActionsEInvoicing($db);
 		$hooks->addOpenElementsDashboardGroup(array('dashboardgroup' => array()), null, $action, new HookManager($db));
 		$this->assertEmpty($hooks->results, 'no Invoices card, no card of its own either');
+	}
+
+	/**
+	 * A PDF rebuilt after the transmission (a payment, the Generate button) leaves the e-invoice the AP holds
+	 * alone: the hook stops before generating anything, which would report on this incomplete invoice (#1265).
+	 *
+	 * @return void
+	 */
+	public function testRebuildingThePdfOfATransmittedInvoiceKeepsItsEInvoice()
+	{
+		global $conf, $db;
+
+		// The constants the hook reads up to the lock
+		$consts = array('EINVOICING_DISABLE_SYNC_DOLI_TO_AP' => '0', 'EINVOICING_USE_BILLING_CONTACT_AS_BUYER' => '0',
+			'EINVOICING_SKIP_B2C' => '0', 'EINVOICING_PDP' => 'SUPERPDP', 'EINVOICING_ALLOW_RESEND_TRANSMITTED' => '0',
+			'EINVOICING_EINVOICE_IN_REAL_TIME' => '1', 'EINVOICING_ALLOW_REGEN_TRANSMITTED' => '0');
+		$saved = array();
+		foreach ($consts as $name => $value) {
+			$saved[$name] = isset($conf->global->$name) ? $conf->global->$name : null;
+			$conf->global->$name = $value;
+		}
+		$elementId = 999912650;	// No real invoice uses it
+		$sqlCleanup = "DELETE FROM " . $db->prefix() . "einvoicing_extlinks WHERE element_id = " . ((int) $elementId);
+
+		try {
+			$db->query($sqlCleanup);
+			$einvoicing = new EInvoicing($db);
+			$einvoicing->insertOrUpdateExtLink($elementId, 'facture', 'i_1265', EInvoicing::STATUS_AWAITING_VALIDATION, 'TEST-1265-0001');
+
+			$invoice = new Facture($db);
+			$invoice->id = $elementId;
+			$invoice->ref = 'TEST-1265-0001';
+			$invoice->type = Facture::TYPE_STANDARD;
+			$invoice->status = Facture::STATUS_VALIDATED;
+			$invoice->statut = Facture::STATUS_VALIDATED;
+			$invoice->thirdparty = new Societe($db);
+			$invoice->thirdparty->country_code = 'FR';
+			$invoice->thirdparty->tva_assuj = 1;
+			$invoice->lines = array();
+
+			$hooks = new ActionsEInvoicing($db);
+			$action = '';
+			$res = $hooks->afterPDFCreation(array('file' => '', 'object' => $invoice), $invoice, $action, new HookManager($db));
+
+			$this->assertSame(0, $res);
+			$this->assertSame(array(), array_merge((array) $hooks->errors, (array) $hooks->warnings), 'nothing is generated for a transmitted invoice');
+		} finally {
+			$db->query($sqlCleanup);
+			foreach ($saved as $name => $value) {
+				if ($value === null) {
+					unset($conf->global->$name);
+				} else {
+					$conf->global->$name = $value;
+				}
+			}
+		}
 	}
 }
