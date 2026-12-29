@@ -1,4 +1,6 @@
 <?php
+/* Copyright (C) 2026		MDW	<mdeweerd@users.noreply.github.com>
+ */
 
 define('DOL_PROJECT_ROOT', __DIR__.'/../../..');
 define('DOL_DOCUMENT_ROOT', DOL_PROJECT_ROOT.'/htdocs');
@@ -33,6 +35,23 @@ return [
 	'backward_compatibility_checks' => false,
 	'simplify_ast' => true,
 	'analyzed_file_extensions' => ['php','inc'],
+
+	// Types of global variables coming from Dolibarr core, used in this repository.
+	// Based on the globals_type_map of ../dolibarr/dev/tools/phan/config.php.
+	'globals_type_map' => [
+		'action' => 'string',
+		'conf' => '\\Conf',
+		'db' => '\\DoliDB',
+		'extrafields' => '\\ExtraFields',
+		'form' => '\\Form',
+		'formcompany' => '\\FormCompany',
+		'hookmanager' => '\\HookManager',
+		'langs' => '\\Translate',
+		'menumanager' => '\\MenuManager',
+		'mysoc' => '\\Societe',
+		'user' => '\\User',
+		// 'object' => '\\CommonObject',  // Deprecated, not enabled because conflicts with $object assignments
+	],
 
 	// Supported values: `'5.6'`, `'7.0'`, `'7.1'`, `'7.2'`, `'7.3'`, `'7.4'`, `null`.
 	// If this is set to `null`,
@@ -70,12 +89,7 @@ return [
 		'dev/tools/phan/stubs',
 	],
 	//'exclude_file_regex' => '@^vendor/.*/(tests?|Tests?)/@',
-	'exclude_file_regex' => '@^('
-		.'nonexisting'
-		.'|[^/]*/test/.*'
-		.'|.*/vendor/.*'
-		.'|einvoicing/class/protocols/ExampleHelpers\.php'
-		.')$@',
+	'exclude_file_regex' => '@^(nonexisting|[^/]*/test/.*|.*/vendor/.*|einvoicing/class/protocols/ExampleHelpers\.php)$@',
 
 
 
