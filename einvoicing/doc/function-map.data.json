@@ -1086,7 +1086,7 @@
 						[
 							"BT-27…BT-34 seller",
 							"`$mysoc`, `einvoicingSellerTaxRegistrations()`, `getSellerCommunicationURI()`",
-							"BT-31 or BT-32 per VAT regime; on a B2G invoice the SIRET is added under scheme 0009 (EXTENDED), plus an ADN note 'B2G'; BT-29 also carries, without scheme, the identifier the customer gave us as its supplier (`seller_id_by_buyer` of the buyer third party)"
+							"BT-31 or BT-32 per VAT regime, both for a franchise seller holding a VAT number that invoices a buyer abroad; on a B2G invoice the SIRET is added under scheme 0009 (EXTENDED), plus an ADN note 'B2G'; BT-29 also carries, without scheme, the identifier the customer gave us as its supplier (`seller_id_by_buyer` of the buyer third party)"
 						],
 						[
 							"BT-44…BT-49 buyer",

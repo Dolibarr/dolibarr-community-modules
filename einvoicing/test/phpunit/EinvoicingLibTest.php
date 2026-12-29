@@ -96,6 +96,7 @@ class EinvoicingLibTest extends CommonClassTest
 		$seller->tva_assuj = $assuj;
 		$seller->tva_intra = $vatNumber;
 		$seller->idprof1 = $siren;
+		$seller->country_code = 'FR';
 
 		return $seller;
 	}
@@ -132,6 +133,34 @@ class EinvoicingLibTest extends CommonClassTest
 		$this->assertSame(
 			array(array('type' => 'FC', 'value' => '000000001')),
 			einvoicingSellerTaxRegistrations($seller)
+		);
+	}
+
+	/**
+	 * A franchise seller that holds a VAT number declares it next to its SIREN when the buyer is abroad:
+	 * the e-reporting of an international sale requires it (issue #1351). A domestic sale is unchanged.
+	 *
+	 * @return void
+	 */
+	public function testAFranchiseSellerDeclaresItsVatNumberToABuyerAbroad()
+	{
+		$seller = $this->seller(0, 'FR12000000001');
+
+		$this->assertSame(
+			array(array('type' => 'VA', 'value' => 'FR12000000001'), array('type' => 'FC', 'value' => '000000001')),
+			einvoicingSellerTaxRegistrations($seller, 'CH')
+		);
+		$this->assertSame(
+			array(array('type' => 'FC', 'value' => '000000001')),
+			einvoicingSellerTaxRegistrations($seller, 'FR')
+		);
+		$this->assertSame(
+			array(array('type' => 'FC', 'value' => '000000001')),
+			einvoicingSellerTaxRegistrations($seller)
+		);
+		$this->assertSame(
+			array(array('type' => 'FC', 'value' => '000000001')),
+			einvoicingSellerTaxRegistrations($this->seller(0, ''), 'CH')
 		);
 	}
 
