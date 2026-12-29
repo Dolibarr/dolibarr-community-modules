@@ -160,4 +160,51 @@ class EInvoicingTest extends CommonClassTest
 			$conf->global->MAIN_MODULE_COMMANDE = $saved[1];
 		}
 	}
+
+	/**
+	 * A customer outside France is out of the e-invoicing scope, whatever creates the invoice: the
+	 * answer is the ignore status, never Unknown, which would leave it to be generated and sent (#1339).
+	 *
+	 * @return void
+	 */
+	public function testACustomerOutsideFranceIsIgnoredNotUnknown()
+	{
+		global $conf, $db, $mysoc;
+
+		require_once DOL_DOCUMENT_ROOT . '/compta/facture/class/facture.class.php';
+		require_once DOL_DOCUMENT_ROOT . '/societe/class/societe.class.php';
+		$savedCountry = $mysoc->country_code;
+		$mysoc->country_code = 'FR';
+		$saved = array(getDolGlobalString('EINVOICING_SKIP_B2C'), getDolGlobalString('EINVOICING_USE_BILLING_CONTACT_AS_BUYER'));
+		$conf->global->EINVOICING_SKIP_B2C = '0';
+		$conf->global->EINVOICING_USE_BILLING_CONTACT_AS_BUYER = '0';
+
+		$einvoicing = new EInvoicing($db);
+		$invoice = new Facture($db);
+		$invoice->module_source = '';
+		$invoice->thirdparty = new Societe($db);
+		$invoice->thirdparty->tva_assuj = 1;
+
+		$invoice->thirdparty->country_code = 'BE';
+		$this->assertSame(EInvoicing::STATUS_IGNORE, $einvoicing->needEInvoiceManagement($invoice));
+		$this->assertFalse($einvoicing->mustManageEInvoice($invoice));
+
+		$invoice->thirdparty->country_code = 'FR';
+		$this->assertSame(EInvoicing::STATUS_NOT_GENERATED, $einvoicing->needEInvoiceManagement($invoice));
+
+		// No country known: no reason to classify it, the default stays Unknown.
+		$invoice->thirdparty->country_code = '';
+		$this->assertSame(0, $einvoicing->needEInvoiceManagement($invoice));
+
+		// A company outside France: the French rules do not classify its invoices, they stay Unknown.
+		$mysoc->country_code = 'BE';
+		$invoice->thirdparty->country_code = 'DE';
+		$this->assertSame(0, $einvoicing->needEInvoiceManagement($invoice));
+		$invoice->thirdparty->country_code = 'FR';
+		$this->assertSame(0, $einvoicing->needEInvoiceManagement($invoice));
+
+		$mysoc->country_code = $savedCountry;
+		$conf->global->EINVOICING_SKIP_B2C = $saved[0];
+		$conf->global->EINVOICING_USE_BILLING_CONTACT_AS_BUYER = $saved[1];
+	}
 }
