@@ -18,16 +18,27 @@ curl -H "DOLAPIKEY: <key>" https://erp.example.com/api/index.php/einvoicingapi/s
 ```
 
 Dates are Unix timestamps, as elsewhere in the Dolibarr API. Labels are plain text in the language
-of the instance.
+of the instance. Status codes are those of [`LIFECYCLE-STATUSES.md`](LIFECYCLE-STATUSES.md): below
+100 for the internal states of Dolibarr, from 200 to 213 for the lifecycle statuses of the reform.
+
+## Permissions
+
+| Route | Needs |
+|---|---|
+| every route | *E-invoicing: Read synchronized documents and logs* |
+| `status?checkremote=1` | also *E-invoicing: Create/Run/Update*, because it calls the Access Point, may refresh the token and writes the call log |
+| `invoices/{id}` | also *Customer invoices: Read*, and access to the invoice's third party, as for the core route `/invoices/{id}` |
+
+A user without the permission gets a 403, also for an invoice they may not read, whatever their
+e-invoicing permission. An unknown invoice id gets a 404.
 
 ## Routes
 
-| Method and path | Returns | Needs |
-|---|---|---|
-| `GET status` | Status of the e-invoicing system | *E-invoicing: Read synchronized documents and logs* |
-| `GET status?checkremote=1` | The same, plus a live health check of the Access Point | also *E-invoicing: Create/Run/Update*, because it calls the Access Point, may refresh the token and writes the call log |
-
-A user without the permission gets a 403.
+| Method and path | Returns |
+|---|---|
+| `GET status` | Status of the e-invoicing system |
+| `GET status?checkremote=1` | The same, plus a live health check of the Access Point |
+| `GET invoices/{id}` | E-invoice status of a customer invoice |
 
 ### `GET status`
 
@@ -69,3 +80,48 @@ Reads only the local configuration and database. The Access Point is not called 
 - `synchronization.scheduled_job.state`: one of `notfound`, `disabled`, `stuck`, `failed`, `late`,
   `running`, `neverrun` or `ok`. These are the states the module home page shows.
 - `remote_check` (with `checkremote=1`): `{ "reachable": bool, "message": string }`.
+
+### `GET invoices/{id}`
+
+The status the customer invoice card shows, with the same rules. For example, a 213 names the AP
+that rejected the invoice when the lifecycle message tells it. The Access Point is not called.
+
+```json
+{
+    "id": 476, "ref": "FA2606-0001", "element": "facture",
+    "managed": true,
+    "status": { "code": 213, "label": "Rejected by buyer's AP", "stored_code": 213 },
+    "info": "Rejected by AP",
+    "reason": { "code": "DEST_INC", "label": "Unknown recipient" },
+    "flow_id": "…",
+    "other_provider": "",
+    "file_generated": true,
+    "transmitted": true,
+    "ever_transmitted": true,
+    "send_locked": true,
+    "override_routing_id": "",
+    "ap_precheck": { "status": "", "result": "" },
+    "processing_rule": "",
+    "last_lifecycle_message": {
+        "id": 2, "date": 1796365934, "direction": "IN", "provider": "SUPERPDP", "flow_id": "…",
+        "status_code": 213, "status_label": "Rejected by buyer's AP",
+        "status_message": "Unknown recipient address",
+        "reason_code": "DEST_INC", "reason_label": "Unknown recipient",
+        "recipient_roles": "SE,BY",
+        "validation_status": "Ok", "validation_message": ""
+    }
+}
+```
+
+- `managed`: whether this invoice falls under e-invoicing (customer, country, B2C rules…).
+- `status.code` can differ from `stored_code`. It says *generated* when the e-invoice file is on
+  disk, and *not generated* when the file of a never transmitted invoice is gone, the way the card
+  does, while `stored_code` is the value kept in the database.
+- `transmitted`: the current status is one the Access Point gave. `ever_transmitted`: the Access
+  Point has received this invoice at least once, even if it was regenerated since.
+- `send_locked`: the invoice may not be regenerated or sent again.
+- `other_provider`: set when the status comes from another Access Point than the configured one.
+- `last_lifecycle_message`: the last lifecycle status received from or sent to the Access Point,
+  `null` when there is none. `direction` is `IN` for a status the Access Point sent us and `OUT` for
+  one we sent; `validation_status` and `validation_message` describe how the Access Point took a
+  status we sent.

@@ -103,6 +103,31 @@ class SuperPDPProviderTestFake extends SuperPDPProvider
 }
 
 /**
+ * SuperPDP provider whose access point lives on a host name that never resolves (RFC 2606 reserves .invalid),
+ * holding a valid token so that callApi() goes straight to the request.
+ */
+class SuperPDPProviderUnresolvedHostFake extends SuperPDPProvider
+{
+	/**
+	 * @param	DoliDB	$db		Database handler
+	 */
+	public function __construct($db)
+	{
+		parent::__construct($db);
+		$this->tokenData = array('token' => 'test-token', 'refresh_token' => '', 'token_expires_at' => dol_now() + 3600);
+	}
+
+	/**
+	 * @param	string	$mode	Mode
+	 * @return	string			URL of the access point, on a host that does not resolve
+	 */
+	public function getApiUrl($mode = 'api')
+	{
+		return 'https://einvoicing-test-host.invalid/';
+	}
+}
+
+/**
  * Class for PHPUnit tests
  *
  * @backupGlobals disabled
@@ -159,5 +184,77 @@ class SuperPDPProviderTest extends CommonClassTest
 		$this->assertSame(EInvoicingSyncPending::STATUS_RESOLVED, (int) $rows[$statusFlow]->status);
 		$this->assertEmpty($rows[$statusFlow]->fk_element_type, 'a flow that created no invoice is not typed as one');
 		$this->assertEmpty($rows[$statusFlow]->fk_element_id);
+	}
+
+	/**
+	 * EU PROXY only swaps the host of the SuperPDP API URLs: paths are kept, and an entry that is not an
+	 * API URL (the public web site, the credentials) is left as it is.
+	 *
+	 * @return	void
+	 */
+	public function testEuProxySwapsOnlyTheApiHost()
+	{
+		$config = array(
+			'provider_url'  => 'https://superpdp.tech/',
+			'prod_auth_url' => 'https://api.superpdp.tech/oauth2/',
+			'test_auth_url' => 'https://api.superpdp.tech/oauth2/',
+			'prod_api_url'  => 'https://api.superpdp.tech/afnor-flow/v1/',
+			'test_api_url'  => 'https://api.superpdp.tech/afnor-flow/v1/',
+			'ap_api_url'    => 'https://api.superpdp.tech/v1.beta/',
+			'prod_afnor_directory_url' => 'https://api.superpdp.tech/afnor-directory/',
+			'test_afnor_directory_url' => 'https://api.superpdp.tech/afnor-directory/',
+			'client_id'     => 'api.superpdp.tech/',
+		);
+
+		$proxied = SuperPDPProvider::applyEuProxy($config);
+
+		$this->assertSame('https://euproxy.superpdp.tech/oauth2/', $proxied['prod_auth_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/oauth2/', $proxied['test_auth_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/afnor-flow/v1/', $proxied['prod_api_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/afnor-flow/v1/', $proxied['test_api_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/v1.beta/', $proxied['ap_api_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/afnor-directory/', $proxied['prod_afnor_directory_url']);
+		$this->assertSame('https://euproxy.superpdp.tech/afnor-directory/', $proxied['test_afnor_directory_url']);
+		$this->assertSame('https://superpdp.tech/', $proxied['provider_url'], 'the public web site is not proxied');
+		$this->assertSame('api.superpdp.tech/', $proxied['client_id'], 'only URL entries are rewritten');
+		$this->assertSame($proxied, SuperPDPProvider::applyEuProxy($proxied), 'applying it twice changes nothing');
+	}
+
+	/**
+	 * A call that never reached the access point (its host name does not resolve) says so: the curl error is in the
+	 * response kept for the call log and in the description of the failure. It used to read as a bare "Error 400 - ",
+	 * an HTTP code the access point never sent.
+	 *
+	 * @return	void
+	 */
+	public function testACallThatNeverLeftTheInstanceGivesTheCurlError()
+	{
+		global $db;
+
+		$provider = new SuperPDPProviderUnresolvedHostFake($db);
+		// No call type: nothing is written to the call log, only the answer is checked
+		$response = $provider->callApi('flows/search', 'POST', '{}');
+
+		$this->assertNotEquals(200, $response['status_code']);
+		$this->assertNotEmpty($response['curl_error_no'], 'getURLContent() reports a curl error');
+		$this->assertStringContainsString('Curl error ' . $response['curl_error_no'], $response['response'], 'the response kept for the call log names the curl error');
+		$this->assertStringContainsString('Curl error ' . $response['curl_error_no'], SuperPDPProvider::describeFailedCall($response));
+	}
+
+	/**
+	 * The description of a failed call gives the HTTP code, then the error of the access point, then the curl error.
+	 *
+	 * @return	void
+	 */
+	public function testDescribeFailedCall()
+	{
+		$this->assertSame('HTTP 400', SuperPDPProvider::describeFailedCall(array('status_code' => 400, 'response' => 'Error 400 - ')));
+		$this->assertSame('HTTP 422 - INVALID_DATE - updatedAfter is not a date', SuperPDPProvider::describeFailedCall(array('status_code' => 422, 'errorCode' => 'INVALID_DATE', 'errorMessage' => 'updatedAfter is not a date')));
+		$this->assertSame('HTTP 400 - Curl error 1 - Failed to resolve the host name api.example.com', SuperPDPProvider::describeFailedCall(array('status_code' => 400, 'curl_error_no' => 1, 'curl_error_msg' => 'Failed to resolve the host name api.example.com')));
+
+		// The curl error alone, as the call log of both providers shows it
+		$this->assertSame('', SuperPDPProvider::describeCurlError(array('status_code' => 400)));
+		$this->assertSame('Curl error 7', SuperPDPProvider::describeCurlError(array('curl_error_no' => 7)));
+		$this->assertSame('Curl error 1 - Failed to resolve the host name api.example.com', SuperPDPProvider::describeCurlError(array('curl_error_no' => 1, 'curl_error_msg' => 'Failed to resolve the host name api.example.com')));
 	}
 }

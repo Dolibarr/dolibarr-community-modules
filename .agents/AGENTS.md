@@ -1,6 +1,6 @@
 # AGENTS.md (English Version)
 
-AGENTS.md version: 2.2 (any modification of this file must increase this version number)
+AGENTS.md version: 2.14 (any modification of this file must increase this version number)
 
 ## Objective
 
@@ -23,7 +23,7 @@ Every modification must respect:
 - Separate page actions in the `/* Actions */` section of the PHP code and the rendering part in the `/* Views */` section
 - Never use PHP native curl functions to call a GET or POST URL, but use instead the Dolibarr function getURLContent()
 - Never use PHP native exec functions to call a CLI, but use instead the Dolibarr method Utils->executeCLI()
-- Never use PHP native functions when Dolibarr provides wrappers: time()→dol_now(), strtolower()→dol_strtolower(), strtoupper()→dol_strtoupper(), strlen()→dol_strlen(), mktime()→dol_mktime(), getdate()→dol_getdate(), strtotime()→dol_stringtotime(), ucfirst()→dol_ucfirst(), ucwords()→dol_ucwords(), substr()→dol_substr(), basename()→dol_basename()
+- Never use PHP native functions when Dolibarr provides wrappers: time()→dol_now(), strtolower()→dol_strtolower(), strtoupper()→dol_strtoupper(), strlen()→dol_strlen(), mktime()→dol_mktime(), getdate()→dol_getdate(), strtotime()→dol_stringtotime(), ucfirst()→dol_ucfirst(), ucwords()→dol_ucwords(), substr()→dol_substr(), basename()→dol_basename() (only if the content may be non-ASCII, like a user-provided file name)
 - Use Dolibarr hooks whenever possible
 - Respect existing naming conventions
 - All database table names must use the `llx_` prefix
@@ -78,6 +78,7 @@ Before writing any code, the agent **must**:
 - Write short, readable, and testable functions
 - Avoid side effects
 - Prefer typed properties and return types when PHP version allows
+- Never index directly the return value of a function call, like `preg_split(...)[0]` or `explode(...)[1]`. Assign the result to a variable first, then index that variable
 - Loading and calling functions must be explicit to imported functions: Do not write dynamic closure functions, do not use `call_user_func` and `call_user_func_array` or `spl_autoload_functions`
 
 ---
@@ -222,7 +223,7 @@ Before writing any code, the agent **must**:
 - Use `dol_syslog()` for all logging (with appropriate log level: `LOG_DEBUG`, `LOG_WARNING`, `LOG_ERR`)
 - Do not leave `var_dump()`, `print_r()`, or `die()` in committed code
 - Use Dolibarr's `setEventMessages()` to display user-facing messages
-- Log files are called `dolibarr_*.log`
+- Log files are called `dolibarr*.log`
 
 ---
 
@@ -235,11 +236,12 @@ Before any modification, verify:
 
 ### Code check
 
-- If making a major change or adding an important function, add or update PHPUnit test files into `test/phpunit/` (check to have the entry into file `test/phpunit/AllTests.php`).
+- If making a major change or adding an important function, add or update PHPUnit test files into `test/phpunit/` (check to have the entry into file `test/phpunit/AllTests.php`). Do not add a test when the change only suppresses a warning or modifies log messages: such changes do not alter the behavior and are checked by the existing test suite and code review.
+- Add PHPUnit tests only for server-side functions or methods. Do not add PHPUnit tests to validate screen behavior (UI rendering, page display, or user interaction); validate those behaviors with manual or dedicated UI tests instead.
 - If code validation with `phpstan` is expected, you must add the parameter `-a dev/build/phpstan/bootstrap_action.php` to the phpstan command line. For example:
 	`phpstan analyse --no-progress -a dev/build/phpstan/bootstrap_action.php  [list_of_modified_file.php ...]`
-- Do not validate the code with `phan` as it is too slow, except if it is explicitly requested. In this case, you must add the parameter `-k .phan/config.php -B dev/tools/phan/baseline.txt --quick` to the phan command line. For example:
-	`phan -k .phan/config.php -B dev/tools/phan/baseline.txt --minimum-target-php-version 7.2 [list_of_modified_file.php ...]`
+- Do not validate the code with `phan` as it is too slow, except if it is explicitly requested. In this case, you must add the parameter `-k .phan/config.php -B dev/tools/phan/baseline.txt --quick` to the phan command line, and always restrict the analysis to the modified files with the `-I` parameter (comma-separated list): files given as plain arguments are added to the project and the whole code base is analyzed, which takes too much memory and time. For example:
+	`phan -k .phan/config.php -B dev/tools/phan/baseline.txt --quick --no-progress-bar --minimum-target-php-version 7.2 -I FILE1,FILE2`
 
 ### Local Dolibarr Online test — Page Access
 
@@ -262,6 +264,7 @@ Dolibarr requires a CSRF token and a session cookie. To access any authenticated
 ## Git Workflow
 
 - Never try to make commit or Pull request, except if it was explicitly requested. 
+- Before creating an issue or a Pull Request, read and follow the rules of `.github/CONTRIBUTING.md`.
 - If a git network operation (fetch, pull, push) fails with SSH (e.g. `Permission denied (publickey)`), try with HTTPS using the `gh` credentials, without changing the remote, e.g. `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push https://github.com/Dolibarr/dolibarr-community-modules.git BRANCH:BRANCH`
 - Branch strategy:
     - One branch per major version (bug fixes only)
@@ -271,8 +274,8 @@ Dolibarr requires a CSRF token and a session cookie. To access any authenticated
     - TYPE: `NEW`, `FIX`, `CLOSE`, `QUAL`, `PERF`, `UXUI` (uppercase, so it appears in the ChangeLog)
     - Example: `FIX #1234 Correct VAT calculation on credit notes`
 - Do not update the `ChangeLog` file (this file will be generated by the maintener before the release from all commit titles)
-- When committing, keep your commit title short (never exceed 70 lines) on first line and add a line "Generated by" xor "Co-authored-by:" to mention the AI agent name at the end of the rest of description. 
-- When making a Pull Request, keep the PR description short (never exceed 80 lines) and mention the AI agent name and the version of this AGENTS.md file used (see `AGENTS.md version` at the top of this file) in the description with a line like `Submitted with <AI agent name> using AGENTS.md version <version>`
+- When committing, keep your commit title short (never exceed 70 lines) on first line and add a line "Generated by" xor "Co-authored-by:" to mention the AI agent name and the exact AI model name at the end of the rest of description.
+- When making a Pull Request, keep the PR description short (never exceed 80 lines) and mention the AI agent name, the exact AI model name, and the version of this AGENTS.md file used (see `AGENTS.md version` at the top of this file) in the description with a line like `Submitted with <AI agent name> (<AI model name>) using AGENTS.md version <version>`.
 - When fixing a security vulnerability, start PR title with `SEC` and if you know the name of the vulnerability reporter or a tracking number, mention them in the PR title.
 - A pull request can contain database structure change only, or one new feature, or one bug fix, or a refactoring but never a mix of these. 
 - For code contribution on stable branches (non develop), PR must contains 1 and only 1 bug fix at once. Never introduce new features or refactoring if the target branch is not develop.
