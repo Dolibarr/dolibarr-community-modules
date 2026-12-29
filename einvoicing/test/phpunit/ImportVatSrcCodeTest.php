@@ -2,7 +2,7 @@
 /**
  *      \file       test/phpunit/ImportVatSrcCodeTest.php
  *      \ingroup    test
- *      \brief      PHPUnit tests for the CII category to Dolibarr VAT dictionary code mapping.
+ *      \brief      PHPUnit tests for VAT rate and VATEX to Dolibarr VAT dictionary code mapping.
  *      \remarks    To run this script as CLI: phpunit filename.php
  */
 
@@ -256,35 +256,33 @@ class ImportVatSrcCodeTest extends CommonClassTest
 	}
 
 	/**
-	 * An exact dictionary code wins over a more specific subcode when no VATEX is given.
+	 * A unique rate and type match is used even when the CII category is unrelated.
 	 *
 	 * @return void
 	 */
-	public function testExactCodeIsPreferredOverSubcode()
+	public function testUniqueRateMatchIgnoresCiiCategory()
 	{
-		$rows = array(
-			$this->vatRow('S', 20),
-			$this->vatRow('S-SPECIAL', 20),
-		);
-		$parsedLine = array('categoryCode' => 'S', 'rateApplicablePercent' => 20, 'ExemptionReasonCode' => '');
+		$rows = array($this->vatRow('AE-IC', 0));
+		$parsedLine = array('categoryCode' => 'S', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => '');
 
-		$this->assertSame('S', $this->resolve($parsedLine, $rows));
+		$this->assertSame('AE-IC', $this->resolve($parsedLine, $rows));
 	}
 
 	/**
-	 * The exemption code selects the proper subcode when several regimes share a category.
+	 * VATEX selects the row with the right rate, whatever the CII category is.
 	 *
 	 * @return void
 	 */
-	public function testVatexSelectsTheSubcode()
+	public function testVatexSelectsTheRowWithoutUsingCiiCategory()
 	{
 		$rows = array(
 			$this->vatRow('AE', 0, 'VATEX-FR-AE'),
 			$this->vatRow('AE-IC', 0, 'VATEX-EU-IC'),
+			$this->vatRow('AE-IC-5', 5, 'VATEX-EU-IC'),
 		);
 
-		$this->assertSame('AE-IC', $this->resolve(array('categoryCode' => 'AE', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => 'VATEX-EU-IC'), $rows));
-		$this->assertSame('AE', $this->resolve(array('categoryCode' => 'AE', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => 'VATEX-FR-AE'), $rows));
+		$this->assertSame('AE-IC', $this->resolve(array('categoryCode' => 'E', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => 'VATEX-EU-IC'), $rows));
+		$this->assertSame('AE', $this->resolve(array('categoryCode' => 'E', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => 'VATEX-FR-AE'), $rows));
 	}
 
 	/**
@@ -300,13 +298,13 @@ class ImportVatSrcCodeTest extends CommonClassTest
 		$this->savedConstants[$name] = isset($conf->global->$name) ? $conf->global->$name : null;
 		$conf->global->$name = 'VATEX-EU-IC';
 		$rows = array($this->vatRow('AE-IC', 0));
-		$parsedLine = array('categoryCode' => 'AE', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => 'VATEX-EU-IC');
+		$parsedLine = array('categoryCode' => 'S', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => 'VATEX-EU-IC');
 
 		$this->assertSame('AE-IC', $this->resolve($parsedLine, $rows));
 	}
 
 	/**
-	 * Missing, sale-only or ambiguous mappings must not put an unbacked code on the line.
+	 * Missing, wrong-rate, sale-only or ambiguous mappings must not put an unbacked code on the line.
 	 *
 	 * @return void
 	 */
@@ -315,14 +313,16 @@ class ImportVatSrcCodeTest extends CommonClassTest
 		$parsedLine = array('categoryCode' => 'S', 'rateApplicablePercent' => 20, 'ExemptionReasonCode' => '');
 		$this->assertSame('', $this->resolve($parsedLine, array()));
 		$this->assertSame('', $this->resolve($parsedLine, array($this->vatRow('S', 20, '', 1))));
-		$this->assertSame('', $this->resolve($parsedLine, array($this->vatRow('S', 20), $this->vatRow('S', 20))));
+		$this->assertSame('', $this->resolve($parsedLine, array($this->vatRow('S', 20), $this->vatRow('OTHER', 20))));
 
 		$rows = array(
 			$this->vatRow('AE', 0, 'VATEX-EU-AE'),
 			$this->vatRow('AE-IC', 0, 'VATEX-EU-AE'),
 		);
-		$parsedLine = array('categoryCode' => 'AE', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => 'VATEX-EU-AE');
+		$parsedLine = array('categoryCode' => 'S', 'rateApplicablePercent' => 0, 'ExemptionReasonCode' => 'VATEX-EU-AE');
 		$this->assertSame('', $this->resolve($parsedLine, $rows));
+		$this->assertSame('', $this->resolve($parsedLine, array($this->vatRow('AE', 0, 'VATEX-EU-AE', 1))));
+		$this->assertSame('', $this->resolve(array('categoryCode' => 'S', 'rateApplicablePercent' => 5, 'ExemptionReasonCode' => 'VATEX-EU-AE'), array($this->vatRow('AE', 0, 'VATEX-EU-AE'))));
 	}
 
 	/**
@@ -332,10 +332,10 @@ class ImportVatSrcCodeTest extends CommonClassTest
 	 */
 	public function testInactiveDictionaryRowIsNotMapped()
 	{
-		$this->insertVatRow('S', 17.32, 0);
+		$this->insertVatRow('S', 17.32, 0, 2, 'VATEX-TEST-INACTIVE');
 		$invoice = $this->invoiceWithFrenchSeller();
 		$rows = $this->loadDictionary($invoice);
-		$parsedLine = array('categoryCode' => 'S', 'rateApplicablePercent' => 17.32, 'ExemptionReasonCode' => '');
+		$parsedLine = array('categoryCode' => 'S', 'rateApplicablePercent' => 17.32, 'ExemptionReasonCode' => 'VATEX-TEST-INACTIVE');
 
 		$this->assertSame('', $this->resolve($parsedLine, $rows));
 	}
@@ -347,12 +347,15 @@ class ImportVatSrcCodeTest extends CommonClassTest
 	 */
 	public function testDictionaryCodeIsPersistedAndResolvedByCore()
 	{
-		global $db, $mysoc;
+		global $conf, $db, $mysoc;
 
-		$vatRowId = $this->insertVatRow('S', 17.31);
+		$name = 'MAIN_VAT_EXEMPTION_CODE_FOR_'.price2num(17.31, 2).'_S';
+		$this->savedConstants[$name] = isset($conf->global->$name) ? $conf->global->$name : null;
+		$conf->global->$name = 'VATEX-TEST-PERSISTENCE';
+		$vatRowId = $this->insertVatRow('S', 17.31, 1, 2, 'VATEX-TEST-PERSISTENCE');
 		$invoice = $this->createInvoice();
 		$rows = $this->loadDictionary($invoice);
-		$parsedLine = array('categoryCode' => 'S', 'rateApplicablePercent' => 17.31, 'ExemptionReasonCode' => '');
+		$parsedLine = array('categoryCode' => 'UNRELATED', 'rateApplicablePercent' => 17.31, 'ExemptionReasonCode' => 'VATEX-TEST-PERSISTENCE');
 		$code = $this->resolve($parsedLine, $rows);
 		$this->assertSame('S', $code);
 

@@ -1835,7 +1835,7 @@ class CIIProtocol extends AbstractProtocol
 	}
 
 	/**
-	 * Resolve the dictionary code of an imported CII line.
+	 * Resolve the dictionary code by rate, VAT type and optional VATEX, without using the CII category.
 	 *
 	 * @param	array<string,mixed>	$parsedLine		Parsed CII line
 	 * @param	array<int,array{rowid:int,code:string,txtva:float|string,type_vat:int,use_default:int,nprtva:int,einvoice_vatex:string}>	$vatDictionary	Active VAT rows of the seller country
@@ -1843,21 +1843,12 @@ class CIIProtocol extends AbstractProtocol
 	 */
 	protected function resolveImportedVatSrcCode(array $parsedLine, array $vatDictionary): string
 	{
-		$category = dol_strtoupper(trim((string) ($parsedLine['categoryCode'] ?? '')));
-		if ($category === '') {
-			return '';
-		}
-
 		$rate = (float) ($parsedLine['rateApplicablePercent'] ?? 0);
 		$vatex = dol_strtoupper(trim((string) ($parsedLine['ExemptionReasonCode'] ?? '')));
 		$candidates = array();
 
 		foreach ($vatDictionary as $row) {
 			if (abs((float) $row['txtva'] - $rate) > 0.00001 || !in_array($row['type_vat'], array(0, 2), true)) {
-				continue;
-			}
-			$code = dol_strtoupper($row['code']);
-			if ($code !== $category && strpos($code, $category.'-') !== 0) {
 				continue;
 			}
 			$candidates[] = $row;
@@ -1883,15 +1874,6 @@ class CIIProtocol extends AbstractProtocol
 			return '';
 		}
 
-		$exactMatches = array();
-		foreach ($candidates as $row) {
-			if (dol_strtoupper($row['code']) === $category) {
-				$exactMatches[] = $row;
-			}
-		}
-		if (count($exactMatches) === 1) {
-			return $exactMatches[0]['code'];
-		}
 		if (count($candidates) === 1) {
 			return $candidates[0]['code'];
 		}
