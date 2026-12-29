@@ -824,12 +824,18 @@ class CIIProtocol extends AbstractProtocol
 				$idligne = $this->db->last_insert_id(MAIN_DB_PREFIX.'facture_fourn_det');
 				$rang++;
 
+				// updateline() extracts vat_src_code from the "rate (CODE)" string, as the core does.
+				$vatrate = (float) $supplierInvoice->lines[$i]->tva_tx;
+				if (!empty($supplierInvoice->lines[$i]->vat_src_code)) {
+					$vatrate = (string) $supplierInvoice->lines[$i]->tva_tx.' ('.$supplierInvoice->lines[$i]->vat_src_code.')';
+				}
+
 				$res = $supplierInvoice->updateline(
 					$idligne,
 					/** @phan-suppress-next-line PhanDeprecatedProperty */
 					$supplierInvoice->lines[$i]->desc ? $supplierInvoice->lines[$i]->desc : $supplierInvoice->lines[$i]->description,
 					$supplierInvoice->lines[$i]->subprice,
-					(float) $supplierInvoice->lines[$i]->tva_tx,
+					$vatrate,
 					$supplierInvoice->lines[$i]->localtax1_tx,
 					$supplierInvoice->lines[$i]->localtax2_tx,
 					$supplierInvoice->lines[$i]->qty,
@@ -1782,6 +1788,101 @@ class CIIProtocol extends AbstractProtocol
 
 
 	/**
+	 * Load the VAT dictionary of the seller once for all lines of an imported invoice.
+	 *
+	 * @param	FactureFournisseur	$supplierInvoice	Supplier invoice being imported
+	 * @return	array<int,array{rowid:int,code:string,txtva:float|string,type_vat:int,use_default:int,nprtva:int,einvoice_vatex:string}>	Active VAT rows of the seller country
+	 */
+	protected function loadImportVatDictionary(FactureFournisseur $supplierInvoice): array
+	{
+		if (empty($supplierInvoice->thirdparty) && $supplierInvoice->socid > 0) {	// @phpstan-ignore empty.property, booleanAnd.alwaysFalse (Dolibarr 18 documents $thirdparty as always set, it stays empty until fetch_thirdparty())
+			$supplierInvoice->fetch_thirdparty();
+		}
+		if (empty($supplierInvoice->thirdparty)) {
+			return array();
+		}
+
+		$countryCode = trim((string) $supplierInvoice->thirdparty->country_code);
+		if (dol_strlen($countryCode) != 2 && !empty($supplierInvoice->thirdparty->country_id)) {
+			$countryCode = trim((string) dol_getIdFromCode($this->db, (string) ((int) $supplierInvoice->thirdparty->country_id), 'c_country', 'rowid', 'code'));
+		}
+		if (dol_strlen($countryCode) != 2) {
+			return array();
+		}
+
+		require_once DOL_DOCUMENT_ROOT . '/core/class/html.form.class.php'; // @phpstan-ignore requireOnce.fileNotFound
+		$form = new Form($this->db);
+		$result = $form->load_cache_vatrates("'".$this->db->escape($countryCode)."'");
+		if ($result < 0) {
+			dol_syslog(__METHOD__.' Failed to load VAT dictionary for country '.$countryCode.': '.$form->error, LOG_WARNING);
+			return array();
+		}
+
+		$rows = array();
+		foreach ($form->cache_vatrates as $row) {
+			$rows[] = array(
+				'rowid' => (int) ($row['rowid'] ?? 0),
+				'code' => trim((string) ($row['code'] ?? '')),
+				'txtva' => $row['txtva'] ?? 0,
+				'type_vat' => (int) ($row['type_vat'] ?? 0),
+				'use_default' => (int) ($row['use_default'] ?? 0),
+				'nprtva' => (int) ($row['nprtva'] ?? 0),
+				'einvoice_vatex' => trim((string) ($row['einvoice_vatex'] ?? '')),
+			);
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * Resolve the dictionary code by rate, VAT type and optional VATEX, without using the CII category.
+	 *
+	 * @param	array<string,mixed>	$parsedLine		Parsed CII line
+	 * @param	array<int,array{rowid:int,code:string,txtva:float|string,type_vat:int,use_default:int,nprtva:int,einvoice_vatex:string}>	$vatDictionary	Active VAT rows of the seller country
+	 * @return	string							Dictionary code, or '' when no unambiguous row matches
+	 */
+	protected function resolveImportedVatSrcCode(array $parsedLine, array $vatDictionary): string
+	{
+		$rate = (float) ($parsedLine['rateApplicablePercent'] ?? 0);
+		$vatex = dol_strtoupper(trim((string) ($parsedLine['ExemptionReasonCode'] ?? '')));
+		$candidates = array();
+
+		foreach ($vatDictionary as $row) {
+			if (abs((float) $row['txtva'] - $rate) > 0.00001 || !in_array($row['type_vat'], array(0, 2), true)) {
+				continue;
+			}
+			$candidates[] = $row;
+		}
+
+		if ($vatex !== '') {
+			$matchingVatex = array();
+			foreach ($candidates as $row) {
+				$rowVatex = dol_strtoupper($row['einvoice_vatex']);
+				if ($rowVatex === '') {
+					$constant = 'MAIN_VAT_EXEMPTION_CODE_FOR_'.price2num($rate, 2).'_'.dol_strtoupper($row['code']);
+					$rowVatex = dol_strtoupper(getDolGlobalString($constant));
+				}
+				if ($rowVatex === $vatex) {
+					$matchingVatex[] = $row;
+				}
+			}
+			$candidates = $matchingVatex;
+			if (count($candidates) === 1) {
+				return $candidates[0]['code'];
+			}
+
+			return '';
+		}
+
+		if (count($candidates) === 1) {
+			return $candidates[0]['code'];
+		}
+
+		return '';
+	}
+
+
+	/**
 	 * Add lines to a supplier invoice from e-invoice parsed lines
 	 *
 	 * @param 	FactureFournisseur 	$supplierInvoice						The supplier invoice to add lines on
@@ -1802,6 +1903,7 @@ class CIIProtocol extends AbstractProtocol
 		// once: every line of the invoice follows the same choice.
 		$einvoicing = new EInvoicing($db);
 		$mergeLineCharges = $einvoicing->shouldMergeLineChargesIntoDescription((int) $supplierInvoice->socid);
+		$vatDictionary = $this->loadImportVatDictionary($supplierInvoice);
 
 		// Add invoice lines
 		foreach ($parsedLines as $parsedLine) {
@@ -1966,6 +2068,7 @@ class CIIProtocol extends AbstractProtocol
 			$line->qty = (float) $parsedLine['billedquantity'];
 			$line->subprice = $line->subprice ?? $this->resolveLineUnitPrice($parsedLine);
 			$line->tva_tx = (float) $parsedLine['rateApplicablePercent'];
+			$line->vat_src_code = $this->resolveImportedVatSrcCode($parsedLine, $vatDictionary);
 			$line->total_ht = (float) $parsedLine['lineTotalAmount'];
 			$line->total_tva = $parsedLine['calculatedAmount'] ?? 0;
 			$line->total_ttc = $parsedLine['lineTotalAmount'] + ($parsedLine['calculatedAmount'] ?? 0);
@@ -2015,6 +2118,7 @@ class CIIProtocol extends AbstractProtocol
 
 			if (!$mergeLineCharges) {
 				foreach ($this->buildLineChargeLines($parsedLine) as $chargeLine) {
+					$chargeLine->vat_src_code = $line->vat_src_code;
 					$supplierInvoice->lines[] = $chargeLine;
 				}
 			}
