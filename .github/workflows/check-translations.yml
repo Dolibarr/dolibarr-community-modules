@@ -1,0 +1,42 @@
+---
+# Runs dev/translation/check_translations_differ.php: every language file of every
+# module must differ from en_US on at least one key. Catches the regression of
+# issue #1062 (Transifex sync overwriting translations with English source text)
+# and language files never initialised on Transifex.
+name: check_translations
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '*/langs/**'
+      - 'dev/translation/check_translations_differ.php'
+      - '.github/workflows/check-translations.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '*/langs/**'
+      - 'dev/translation/check_translations_differ.php'
+      - '.github/workflows/check-translations.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: check-translations-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-translations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+
+      - name: Run the translation check
+        run: php dev/translation/check_translations_differ.php
