@@ -1,5 +1,6 @@
 <?php
 /* Copyright (C) 2023-2026 Eric Seigne <eric.seigne@cap-rel.fr>
+ * Copyright (C) 2026		MDW			<mdeweerd@users.noreply.github.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -50,11 +51,11 @@ function stancerGetObjectMailContext($object)
 	switch ($element) {
 		case 'facture':
 			$ctx = array('trackidprefix' => 'inv', 'elementtype' => 'invoice', 'templatetype' => 'facture_send');
-			$modconf = isset($conf->facture) ? $conf->facture : null;
+			$modconf = isset($conf->invoice) ? $conf->invoice : null;
 			break;
 		case 'commande':
 			$ctx = array('trackidprefix' => 'ord', 'elementtype' => 'order', 'templatetype' => 'order_send');
-			$modconf = isset($conf->commande) ? $conf->commande : null;
+			$modconf = isset($conf->order) ? $conf->order : null;
 			break;
 		case 'propal':
 			$ctx = array('trackidprefix' => 'pro', 'elementtype' => 'propal', 'templatetype' => 'propal_send');
@@ -62,7 +63,7 @@ function stancerGetObjectMailContext($object)
 			break;
 		case 'member':
 			$ctx = array('trackidprefix' => 'mem', 'elementtype' => 'member', 'templatetype' => 'member');
-			$modconf = isset($conf->adherent) ? $conf->adherent : null;
+			$modconf = isset($conf->member) ? $conf->member : null;
 			break;
 		case 'don':
 			// The email collector decodes no prefix for donations: emitting none is safer
@@ -631,7 +632,7 @@ function stancerSendInvoiceMailModele($modele, $object, $actionCode = "", $force
 
 	$from = getDolGlobalString('MAIN_MAIL_EMAIL_FROM');
 
-	//destinataire -> contact facturation de la société et à défaut adresse mail de la société
+	// Recipient -> billing contact of the company, or failing that the company email address
 	// An explicit $to wins: the caller may have resolved an address the billing
 	// contact does not carry, and silently mailing someone else - or no one - while
 	// the screen announced that address is worse than not sending at all.
@@ -882,7 +883,7 @@ function stancerSendOrderMailModele($modele, $object, $actionCode = "", $forceMa
 
 	$from = getDolGlobalString('MAIN_MAIL_EMAIL_FROM');
 
-	//destinataire -> contact facturation de la société et à défaut adresse mail de la société
+	// Recipient -> billing contact of the company, or failing that the company email address
 	if (empty($to)) {
 		$to = empty($object->thirdparty->email) ? '' : $object->thirdparty->email;
 		dol_syslog("stancerSendOrderMailModele utilisation de l'adresse mail societe, destinataire = $to", LOG_DEBUG);
