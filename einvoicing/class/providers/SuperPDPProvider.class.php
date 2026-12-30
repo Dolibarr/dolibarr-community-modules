@@ -1,8 +1,9 @@
 <?php
 /* Copyright (C) 2025       Laurent Destailleur         <eldy@users.sourceforge.net>
  * Copyright (C) 2025       Mohamed DAOUD               <mdaoud@dolicloud.com>
- * Copyright (C) 2026		MDW							<mdeweerd@users.noreply.github.com>
- * Copyright (C) 2026		Jose Martinez				<jose.martinez@pichinov.com>
+ * Copyright (C) 2026       MDW                         <mdeweerd@users.noreply.github.com>
+ * Copyright (C) 2026       Jose Martinez               <jose.martinez@pichinov.com>
+ * Copyright (C) 2026       Alexandre Spangaro          <alexandre@inovea-conseil.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -2171,8 +2172,11 @@ class SuperPDPProvider extends AbstractPDPProvider
 						// queue and the batch carries on, the same way the postponed flows above do; the queued
 						// flow is retried on demand once the product/thirdparty exists, and it is not lost when it
 						// drifts out of the rolling synchronization window.
+						// queue any result carrying 'manualaction' => 1, in addition to the official list,
+						// so a reason returned by a hook (e.g. EINVPLUS_DUPLICATE_SUSPECTED) does not
+						// stop the whole batch.
 						if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE')
-							&& in_array($rescode, array('THIRDPARTY_NOT_FOUND', 'PRODUCT_NOT_FOUND', 'DEFAULT_ROUTING_MIXED_UNSET', 'SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT'))) {
+							&& (in_array($rescode, array('THIRDPARTY_NOT_FOUND', 'PRODUCT_NOT_FOUND', 'DEFAULT_ROUTING_MIXED_UNSET', 'SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT')) || !empty($res['manualaction']))) {
 							// Normalize the manual actions the protocol computed (create / associate an existing product / set a default one...) into a compact list the queue renders as icons.
 							$manualactions = array();
 							if (!empty($res['allactiondata']) && is_array($res['allactiondata'])) {

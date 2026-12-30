@@ -1,8 +1,9 @@
 <?php
 /* Copyright (C) 2025       Laurent Destailleur         <eldy@users.sourceforge.net>
- * Copyright (C) 2026		Jose Martinez				<jose.martinez@pichinov.com>
+ * Copyright (C) 2026       Jose Martinez               <jose.martinez@pichinov.com>
  * Copyright (C) 2025       Mohamed DAOUD               <mdaoud@dolicloud.com>
  * Copyright (C) 2026       Frédéric France             <frederic.france@free.fr>
+ * Copyright (C) 2026       Alexandre Spangaro          <alexandre@inovea-conseil.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -947,7 +948,11 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 		$alreadyExist = 0;
 		$syncedFlows = 0;
 		$postponedFlows = 0;	// Flows left unread on purpose, retried on the next run (see 'postponeflow')
+		$pendingQueued = 0;	// Flows recorded in the manual-action queue instead of aborting the whole run
 		$newProcessedFlows = 0;	// New flows processed during this run (synced or skipped), compared to $maxToProcess
+		$providershort = preg_replace('/ViaPartner$/', '', (string) $this->providerName);
+		dol_include_once('/einvoicing/class/einvoicingsyncpending.class.php');
+		$syncPending = new EInvoicingSyncPending($db);
 		$call_id = null;
 		$i = 0;
 		$flow = null;
@@ -1049,7 +1054,9 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 
 					// If res < 0, rollback
 					if ($res['res'] < 0) {
-						if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && !empty($res['postponeflow'])) {
+						// also queue flows carrying 'manualaction' => 1 (e.g. a reason returned by a hook),
+						// not only the official postponeflow ones, so a blocked flow does not stall the whole batch.
+						if (getDolGlobalInt('EINVOICING_ENABLE_POSTPONE_FLOWS') && (!empty($res['postponeflow']) || !empty($res['manualaction']))) {
 							// This flow could not be read, but nothing was stored for it: it stays pending and
 							// the next synchronization will try it again, so no invoice is lost. Report it with
 							// the action to do and carry on, instead of stalling this batch - and every flow
@@ -1068,6 +1075,31 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 							$results_messages[] = "Flow " . dol_escape_htmltag((string) $flow['flowId']) . " postponed, it will be retried on the next synchronization: " . einvoicingSafeMessageHtml((string) $res['message']);
 
 							$postponedFlows++;
+							continue;
+						}
+
+						// Same persistent manual-action queue as SuperPDPProvider: when
+						// EINVOICING_ENABLE_MANUAL_ACTION_QUEUE is on, a manual-action business error
+						// (missing product/thirdparty, bad amount, or any 'manualaction' => 1 reason
+						// returned by a hook) is recorded in einvoicing_sync_pending and the batch
+						// carries on instead of aborting at this flow.
+						if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE')
+							&& (in_array($res['actioncode'] ?? '', array('THIRDPARTY_NOT_FOUND', 'PRODUCT_NOT_FOUND', 'DEFAULT_ROUTING_MIXED_UNSET', 'SUPPLIER_INVOICE_FOUND_WITH_BAD_AMOUNT')) || !empty($res['manualaction']))) {
+							$manualactions = array();
+							if (!empty($res['allactiondata']) && is_array($res['allactiondata'])) {
+								foreach ($res['allactiondata'] as $akey => $adata) {
+									if (!empty($adata['url'])) {
+										$manualactions[] = array('key' => $akey, 'url' => $adata['url'], 'label' => ($adata['label'] ?? ''));
+									}
+								}
+							} elseif (!empty($res['actionurl'])) {
+								$manualactions[] = array('key' => (($res['actioncode'] ?? '') == 'THIRDPARTY_NOT_FOUND' ? 'createthirdparty' : 'create'), 'url' => $res['actionurl'], 'label' => '');
+							}
+							$rescode = $res['actioncode'] ?? '';
+							$syncPending->queueFromFlow($flow, $providershort, $rescode, ($res['message'] ?? ''), $manualactions, $user, ($res['action'] ?? ''), ($res['actiondata'] ?? array()));
+							dol_syslog(__METHOD__ . " Flow " . $flow['flowId'] . " queued for manual action (" . $rescode . "), synchronization continues.", LOG_WARNING, 0, "_einvoicing");
+							$results_messages[] = "<span class=\"opacitylow\">Flow " . dol_escape_htmltag((string) $flow['flowId']) . " queued for manual action (" . $rescode . "): " . einvoicingSafeMessageHtml((string) $res['message']) . "</span>";
+							$pendingQueued++;
 							continue;
 						}
 
@@ -1159,6 +1191,12 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 					if ($res['res'] >= 0) {
 						$newProcessedFlows++;
 					}
+
+					// A flow that finally synchronized (or now already exists) leaves the manual-action queue.
+					if (getDolGlobalInt('EINVOICING_ENABLE_MANUAL_ACTION_QUEUE') && $res['res'] >= 0) {
+						$resolvedElementId = ((($flow['flowDirection'] ?? '') === 'In') ? $this->findSupplierInvoiceByFlowId((string) $flow['flowId']) : 0);
+						$syncPending->resolveByFlowId($flow['flowId'], $providershort, $user, ($resolvedElementId > 0 ? 'invoice_supplier' : ''), $resolvedElementId);
+					}
 				} catch (Exception $e) {
 					$errormessage = "Exception occurred while synchronizing flow " . dol_escape_htmltag((string) $flow['flowId']) . ": " . dol_escape_htmltag($e->getMessage());
 					$results_messages[] = $errormessage;
@@ -1231,6 +1269,10 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 			// Counted apart from the skipped ones: those flows were not stored, they come back next run
 			$messages[] = $langs->trans("TotalPostponedSync") . ": <b>" . $postponedFlows . "</b>";
 		}
+		if ($pendingQueued > 0) {
+			$messages[] = $langs->trans("TotalQueuedForManualAction") . ": <b>" . $pendingQueued . "</b> "
+				. '<a href="' . dol_buildpath('/einvoicing/sync_pending_list.php', 1) . '" class="paddingleft">' . $langs->trans("GoToPendingQueue") . ' &rarr;</a>';
+		}
 
 		// Processing result that will be saved in DB
 		$processingResult = '';
@@ -1265,6 +1307,8 @@ class EsalinkPDPProvider extends AbstractPDPProvider
 			'totalFlows' => $totalFlows,
 			'alreadyExist' => $alreadyExist,
 			'syncedFlows' => $syncedFlows,
+			'postponedFlows' => $postponedFlows,
+			'pendingQueued' => $pendingQueued,
 			'batchlimit' => $batchlimit,
 			'actions' => $actions,
 			'details' => $results_messages,
