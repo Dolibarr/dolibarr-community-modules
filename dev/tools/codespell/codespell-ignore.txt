@@ -111,3 +111,6 @@ Caf
 
 # EN 16931 / UBL term (BT-16 despatch advice), British spelling of dispatch
 despatch
+
+# use in dolibarr-community-modules/einvoicing/class/utils/PdfAttachmentExtractor.class.php legit here
+Paeth
