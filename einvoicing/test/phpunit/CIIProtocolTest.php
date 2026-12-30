@@ -702,6 +702,37 @@ class CIIProtocolTest extends CommonClassTest
 	}
 
 	/**
+	 * The bank account of the vendor card fills an imported supplier invoice that has none, as the
+	 * creation form of the core does, and never replaces the one a recurring template gave (#1362).
+	 *
+	 * @return void
+	 */
+	public function testTheVendorBankAccountFillsOnlyAnEmptyOne()
+	{
+		global $db;
+
+		$protocol = new CIIProtocol($db);
+		$apply = new ReflectionMethod(CIIProtocol::class, 'applyVendorBankAccount');
+		$apply->setAccessible(true);
+
+		$vendor = new Societe($db);
+		$vendor->fk_account = 7;
+
+		$invoice = new FactureFournisseur($db);
+		$apply->invoke($protocol, $invoice, $vendor);
+		$this->assertSame(7, (int) $invoice->fk_account, 'an invoice without bank account takes the one of its vendor');
+
+		$invoice = new FactureFournisseur($db);
+		$invoice->fk_account = 3;
+		$apply->invoke($protocol, $invoice, $vendor);
+		$this->assertSame(3, (int) $invoice->fk_account, 'the bank account given by a template is kept');
+
+		$invoice = new FactureFournisseur($db);
+		$apply->invoke($protocol, $invoice, new Societe($db));
+		$this->assertEmpty($invoice->fk_account, 'a vendor without bank account leaves the invoice empty');
+	}
+
+	/**
 	 * A received document carrying several payment means: the accounts it announces (BT-84, BT-85,
 	 * BT-86) are all read, in document order, the same account written twice is kept once, and a
 	 * payment means without an IBAN - a cash payment - announces no account at all. Issue #1031.
