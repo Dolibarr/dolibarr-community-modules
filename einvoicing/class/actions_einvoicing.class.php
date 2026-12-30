@@ -2237,7 +2237,8 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 
 		// Invoice list
 		if (in_array('invoicelist', explode(':', $parameters['context']))) {
-			$this->resprints .= ', ext.rowid AS pdplink_id, ext.provider AS pdp_provider';
+			// The link exists as soon as the invoice does, so the access point stays empty until the invoice is transmitted
+			$this->resprints .= ', ext.rowid AS pdplink_id, CASE WHEN ' . self::getTransmittedCondition('ext') . ' THEN ext.provider ELSE NULL END AS pdp_provider';
 			$this->resprints .= ', ext.syncstatus AS pdp_syncstatus';
 			$this->resprints .= ', (' . self::getCustomerLifecycleRolesSubQuery() . ') AS pdp_lcrecipients';
 		}
@@ -2293,7 +2294,12 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 		$providershort = preg_replace('/ViaPartner$/', '', getDolGlobalString('EINVOICING_PDP'));
 		$sqlcurrentprovider = "sub.provider IN ('" . $db->escape($providershort) . "', '" . $db->escape($providershort . 'ViaPartner') . "')";
 
-		$sql = 'SELECT sub.' . $db->sanitize($field) . ' FROM ' . $db->prefix() . 'einvoicing_extlinks as sub';
+		if ($elementtype == 'facture' && $field == 'provider') {
+			$sqlfield = 'CASE WHEN ' . self::getTransmittedCondition('sub') . ' THEN sub.provider ELSE NULL END';
+		} else {
+			$sqlfield = 'sub.' . $db->sanitize($field);
+		}
+		$sql = 'SELECT ' . $sqlfield . ' FROM ' . $db->prefix() . 'einvoicing_extlinks as sub';
 		$sql .= " WHERE sub.element_type = '" . $db->escape($elementtype) . "'";
 		if ($elementtype == 'societe') {
 			$sql .= ' AND sub.element_id = s.rowid';	// Alias of the thirdparty in the thirdparty list of the core
@@ -2309,6 +2315,26 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 		$sql .= ' LIMIT 1';
 
 		return $sql;
+	}
+
+	/**
+	 * Build the condition telling that a customer invoice was transmitted to the access point: same rule as
+	 * 'transmitted' and 'everTransmitted' of EInvoicing::fetchLastknownInvoiceStatus().
+	 *
+	 * @param 	'ext'|'sub'		$alias		Alias of einvoicing_extlinks in the query
+	 * @return 	string						SQL condition, with its surrounding parenthesis
+	 */
+	protected static function getTransmittedCondition($alias)
+	{
+		global $db;
+
+		$nottransmitted = array_merge(
+			array(EInvoicing::STATUS_UNKNOWN, EInvoicing::STATUS_NOT_GENERATED, EInvoicing::STATUS_GENERATED),
+			EInvoicing::STATUS_IGNORE_CODES
+		);
+
+		// Generating a transmitted invoice again resets its status, but keeps its flow_id
+		return '(' . $alias . ".flow_id <> '' OR " . $alias . '.syncstatus NOT IN (' . $db->sanitize(implode(',', $nottransmitted)) . '))';
 	}
 
 	/**
@@ -2409,6 +2435,9 @@ class ActionsEInvoicing extends CommonHookActions  // @phan-suppress-current-lin
 					$this->resprints .= ' AND (' . self::getExtLinkSubQuery(self::getExtLinkElementType($contexts), 'provider') . ") = '" . $db->escape($tmpeinvoicingpartner) . "'";
 				} else {
 					$this->resprints .= " AND ext.provider = '" . $db->escape($tmpeinvoicingpartner) . "'";
+					if (in_array('invoicelist', $contexts, true)) {	// Same rule as the column, see printFieldListSelect()
+						$this->resprints .= ' AND ' . self::getTransmittedCondition('ext');
+					}
 				}
 			}
 		}

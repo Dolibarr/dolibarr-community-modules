@@ -236,4 +236,83 @@ class ListColumnsSelectableTest extends CommonClassTest
 			}
 		}
 	}
+
+	/**
+	 * Run the query the hooks build for a list, on one invoice carrying one link.
+	 *
+	 * @param	string		$context		Context of the list
+	 * @param	string		$elementtype	Element type of the link
+	 * @param	int			$syncstatus		Status of the link
+	 * @param	string		$flowid			Flow id of the link, '' when never transmitted
+	 * @param	bool		$filtered		True to filter the list on the access point
+	 * @return	string						Access point the list shows, 'none' when empty, 'no row' when the filter drops the invoice
+	 */
+	private function shownAccessPoint($context, $elementtype, $syncstatus, $flowid, $filtered)
+	{
+		global $db;
+
+		$elementid = 999999901;		// No such invoice: the list is read from a derived table
+		$hooks = new ActionsEInvoicing($db);
+		$hookmanager = new HookManager($db);
+		$action = '';
+		$parameters = array('context' => $context);
+
+		if ($filtered) {
+			$_GET['search_pdplinked'] = 'SUPERPDP';
+		}
+		$hooks->resprints = '';
+		$hooks->printFieldListSelect($parameters, null, $action, $hookmanager);
+		$select = $hooks->resprints;
+		$hooks->resprints = '';
+		$hooks->printFieldListFrom($parameters, null, $action, $hookmanager);
+		$from = $hooks->resprints;
+		$hooks->resprints = '';
+		$hooks->printFieldListWhere($parameters, null, $action, $hookmanager);
+		$where = $hooks->resprints;
+		unset($_GET['search_pdplinked']);
+
+		$db->begin();
+		$sql = "INSERT INTO " . $db->prefix() . "einvoicing_extlinks (element_id, element_type, provider, date_creation, fk_user_creat, syncstatus, flow_id)";
+		$sql .= " VALUES (" . ((int) $elementid) . ", '" . $db->escape($elementtype) . "', 'SUPERPDP', '" . $db->idate(dol_now()) . "', 1, " . ((int) $syncstatus) . ", " . ($flowid === '' ? "NULL" : "'" . $db->escape($flowid) . "'") . ")";
+		$inserted = $db->query($sql);
+		$inserterror = (string) $db->lasterror();
+		$resql = $db->query("SELECT f.rowid" . $select . " FROM (SELECT " . ((int) $elementid) . " as rowid) as f" . $from . " WHERE 1 = 1" . $where);
+		$selecterror = (string) $db->lasterror();
+		$obj = $resql ? $db->fetch_object($resql) : null;
+		$db->rollback();
+
+		$this->assertTrue((bool) $inserted, $inserterror);
+		$this->assertTrue((bool) $resql, $selecterror);
+
+		if (!$obj) {
+			return 'no row';
+		}
+		return empty($obj->pdp_provider) ? 'none' : $obj->pdp_provider;
+	}
+
+	/**
+	 * The customer invoice list names the access point of the transmitted invoices only, and its filter
+	 * follows the column. The supplier invoice list names it whatever the status: a link there is a reception.
+	 *
+	 * @return void
+	 */
+	public function testTheAccessPointIsShownOnTransmittedInvoicesOnly()
+	{
+		$this->configure();
+
+		$notsent = array(EInvoicing::STATUS_UNKNOWN, EInvoicing::STATUS_NOT_GENERATED, EInvoicing::STATUS_GENERATED, EInvoicing::STATUS_IGNORE, EInvoicing::STATUS_IGNORE_2);
+		foreach ($notsent as $status) {
+			$this->assertSame('none', $this->shownAccessPoint('invoicelist', 'facture', $status, '', false), 'status ' . $status);
+			$this->assertSame('no row', $this->shownAccessPoint('invoicelist', 'facture', $status, '', true), 'status ' . $status . ', filtered');
+			$this->assertSame('SUPERPDP', $this->shownAccessPoint('supplierinvoicelist', 'invoice_supplier', $status, '', false), 'supplier, status ' . $status);
+			$this->assertSame('SUPERPDP', $this->shownAccessPoint('supplierinvoicelist', 'invoice_supplier', $status, '', true), 'supplier, status ' . $status . ', filtered');
+		}
+
+		$sent = array(array(EInvoicing::STATUS_AWAITING_VALIDATION, ''), array(EInvoicing::STATUS_DEPOSITED, 'flow-1'), array(EInvoicing::STATUS_GENERATED, 'flow-1'));
+		foreach ($sent as $case) {
+			foreach (array(false, true) as $filtered) {
+				$this->assertSame('SUPERPDP', $this->shownAccessPoint('invoicelist', 'facture', $case[0], $case[1], $filtered), 'status ' . $case[0] . ' flow "' . $case[1] . '"');
+			}
+		}
+	}
 }
