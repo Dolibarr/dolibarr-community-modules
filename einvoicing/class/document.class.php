@@ -767,7 +767,8 @@ class Document extends CommonObject
 	{
 		$sql = "SELECT rowid FROM ".MAIN_DB_PREFIX.$this->table_element;
 		$sql .= " WHERE flow_id = '".$this->db->escape($this->flow_id)."'";
-		$sql .= " AND fk_element_type = 'invoice_supplier'";
+		// A self-billed document is booked on a customer invoice (issue #1080)
+		$sql .= " AND fk_element_type IN ('invoice_supplier', 'facture')";
 		$sql .= " AND entity IN (".getEntity($this->element).")";
 		$sql .= " AND rowid <> ".((int) $this->id);
 		$sql .= " ORDER BY rowid DESC LIMIT 1";
@@ -1609,6 +1610,11 @@ class Document extends CommonObject
 					// both keys. The scheduler prints output and then the cause, so leaving it in both
 					// shows it twice.
 					$this->output = implode('<br>', array_diff($sync_result['messages'] ?? array(), $this->errors));
+				}
+			} elseif (!empty($sync_result['actions'])) {
+				// The run went through, some flows wait for the user all the same (issue #1080): say which
+				foreach ($sync_result['actions'] as $action) {
+					$this->output .= '<br>---<br>' . ($action['businessmessage'] ?? '') . '<br>' . ($action['action'] ?? '');
 				}
 			}
 		} else {

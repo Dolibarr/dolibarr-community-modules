@@ -258,7 +258,7 @@ class SkipB2CPrecheckTest extends CommonClassTest
 		$this->assertNotSame(EInvoicing::STATUS_NOT_GENERATED, EInvoicing::STATUS_IGNORE);
 
 		$this->assertSame(
-			array(EInvoicing::STATUS_IGNORE, EInvoicing::STATUS_IGNORE_2),
+			array(EInvoicing::STATUS_IGNORE, EInvoicing::STATUS_IGNORE_2, EInvoicing::STATUS_SELF_BILLED),
 			EInvoicing::STATUS_IGNORE_CODES,
 			'every ignore code must be listed, that list is what the callers read'
 		);
