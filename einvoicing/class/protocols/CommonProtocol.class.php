@@ -2788,9 +2788,10 @@ trait CommonProtocol
 	 * @param 	FactureFournisseur 	$supplierInvoice 	Freshly created supplier invoice (must expose ->id)
 	 * @param 	int 				$socId 				Resolved supplier third party id
 	 * @param 	string 				$orderReference 	BT-13 purchase order reference carried by the invoice
+	 * @param 	int 				$templateProjectId 	Project the invoice took from its recurring template, 0 for none: the project of the order replaces it
 	 * @return 	string 									Status message for the import log ('' when nothing was done)
 	 */
-	private function _linkSupplierInvoiceToPurchaseOrder($supplierInvoice, $socId, $orderReference)
+	private function _linkSupplierInvoiceToPurchaseOrder($supplierInvoice, $socId, $orderReference, $templateProjectId = 0)
 	{
 		global $db, $langs;
 
@@ -2850,6 +2851,11 @@ trait CommonProtocol
 		$sqlLinked .= " AND fk_target = " . ((int) $supplierInvoice->id) . " AND targettype = '" . $db->escape($supplierInvoice->element) . "'";
 		$resqlLinked = $db->query($sqlLinked);
 		if ($resqlLinked && $db->num_rows($resqlLinked) > 0) {
+			// A draft imported before the project was set on the order, or before this feature, gets it now
+			$order = new CommandeFournisseur($db);
+			if ($order->fetch($orderId) > 0) {
+				$this->_setSupplierInvoiceProjectFromPurchaseOrder($supplierInvoice, $order, $templateProjectId);
+			}
 			return '';
 		}
 
@@ -2863,6 +2869,8 @@ trait CommonProtocol
 			// insertExtraFields() silently ignores keys that are not defined for facture_fourn.
 			$order = new CommandeFournisseur($db);
 			if ($order->fetch($orderId) > 0) {
+				$this->_setSupplierInvoiceProjectFromPurchaseOrder($supplierInvoice, $order, $templateProjectId);
+
 				$order->fetch_optionals();
 				if (!empty($order->array_options)) {
 					$supplierInvoice->fetch_optionals();
@@ -2884,6 +2892,36 @@ trait CommonProtocol
 
 		dol_syslog(get_class($this) . '::_linkSupplierInvoiceToPurchaseOrder Failed to link order ' . $orderId . ' to invoice ' . $supplierInvoice->id . ': ' . $supplierInvoice->error, LOG_ERR);
 		return '';
+	}
+
+	/**
+	 * Set on an inbound supplier invoice the project of the purchase order it is linked to.
+	 *
+	 * A project already set on the invoice (by hand on a draft imported again) is kept. The project the
+	 * invoice took from its recurring template is replaced: the order is the more specific of the two.
+	 * Non-blocking: a failure is only logged, like the rest of the order reconciliation (issue #303).
+	 *
+	 * @param 	FactureFournisseur 	$supplierInvoice 	Supplier invoice linked to the order (must expose ->id)
+	 * @param 	CommandeFournisseur $order 				Purchase order, fetched
+	 * @param 	int 				$templateProjectId 	Project the invoice took from its recurring template, 0 for none
+	 * @return 	int 									1 if the project was set, 0 if nothing to do, -1 on error
+	 */
+	private function _setSupplierInvoiceProjectFromPurchaseOrder($supplierInvoice, $order, $templateProjectId = 0)
+	{
+		if (!isModEnabled('project') || empty($order->fk_project) || (int) $supplierInvoice->fk_project === (int) $order->fk_project) {
+			return 0;
+		}
+		if (!empty($supplierInvoice->fk_project) && (int) $supplierInvoice->fk_project !== (int) $templateProjectId) {
+			return 0;
+		}
+
+		// Without triggers, like the project a recurring template gives (RecurringSupplierInvoiceHelper)
+		if ($supplierInvoice->setProject((int) $order->fk_project, 1) < 0) {
+			dol_syslog(get_class($this) . '::_setSupplierInvoiceProjectFromPurchaseOrder Failed to set project ' . ((int) $order->fk_project) . ' on invoice ' . ((int) $supplierInvoice->id) . ': ' . $supplierInvoice->error, LOG_WARNING);
+			return -1;
+		}
+
+		return 1;
 	}
 
 	/**
