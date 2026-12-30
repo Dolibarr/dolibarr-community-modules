@@ -4010,6 +4010,70 @@ class EInvoicing
 
 
 	/**
+	 * Check the shape of an e-invoicing address (routing ID) before it is recorded or sent (BT-49).
+	 *
+	 * A French address is built on the SIREN: SIREN, SIREN_suffix, SIREN_SIRET or SIREN_SIRET_routing code,
+	 * optionally with the scheme of the directory ('0225:'). A bare SIRET is not one of these forms (XP Z12-014,
+	 * annex A) and is refused for a French thirdparty. An address of another country
+	 * (Peppol participant ID, GLN...) is not checked further than being one identifier: no blank, no comma.
+	 * The SIREN key is not checked, so that the fictitious SIRENs of the sandboxes remain usable.
+	 *
+	 * @param	string	$routingId		Routing ID as entered
+	 * @param	string	$countryCode	Country code of the thirdparty ('FR', ...), '' if unknown
+	 * @return	bool					True if the value can be an e-invoicing address
+	 */
+	public static function isValidRoutingId($routingId, $countryCode = '')
+	{
+		$raw = trim((string) $routingId);
+		$clean = preg_replace('/\s+/', '', $raw);
+		if ($clean === '') {
+			return false;
+		}
+		if (preg_match('/^(0225:)?\d{9}(_[A-Za-z0-9.\-]+)*$/', $clean)) {
+			return true;
+		}
+		if ($countryCode == 'FR') {
+			return false;
+		}
+
+		return (bool) preg_match('/^[A-Za-z0-9][A-Za-z0-9._:@\-]*$/', $raw) && (bool) preg_match('/\d/', $raw);
+	}
+
+	/**
+	 * Refuse a thirdparty routing ID that cannot be an e-invoicing address (a postal address typed in the field).
+	 *
+	 * @param	int		$fk_soc			Thirdparty ID
+	 * @param	string	$routing_id		Routing ID as entered
+	 * @return	bool					True if valid, false otherwise with $this->error set
+	 */
+	private function checkThirdpartyRoutingId($fk_soc, $routing_id)
+	{
+		global $langs;
+
+		$countryCode = '';
+		$sql = "SELECT c.code FROM " . $this->db->prefix() . "societe as s";
+		$sql .= " LEFT JOIN " . $this->db->prefix() . "c_country as c ON c.rowid = s.fk_pays";
+		$sql .= " WHERE s.rowid = " . ((int) $fk_soc);
+		$resql = $this->db->query($sql);
+		if ($resql) {
+			$obj = $this->db->fetch_object($resql);
+			if ($obj) {
+				$countryCode = (string) $obj->code;
+			}
+			$this->db->free($resql);
+		}
+		if (self::isValidRoutingId($routing_id, $countryCode)) {
+			return true;
+		}
+		$langs->load('einvoicing@einvoicing');
+		// Plain text escaped once: the caller prints it as HTML (setEventMessages)
+		$this->error = $langs->transnoentities('EInvoiceRoutingIdInvalid', dol_escape_htmltag((string) $routing_id));
+		dol_syslog(__METHOD__ . ' Refused routing ID "' . $routing_id . '" for thirdparty ' . ((int) $fk_soc) . ' (country ' . $countryCode . ')', LOG_WARNING);
+
+		return false;
+	}
+
+	/**
 	 * Create or replace the default routing for a thirdparty.
 	 *
 	 * This method enforces a 1 → 1 relationship between a thirdparty and its active default routing:
@@ -4031,6 +4095,11 @@ class EInvoicing
 		/*if ($routing_type == 'product') {
 			$routing_id = (int) (str_replace('idprod_', '', $routing_id));
 		}*/
+
+		// Checked before the existing routings are deleted, so that a refused value leaves them in place
+		if ($routing_type == 'thirdparty' && $routing_id !== '' && !$this->checkThirdpartyRoutingId($fk_soc, $routing_id)) {
+			return -1;
+		}
 
 		$db->begin();
 
@@ -4099,6 +4168,9 @@ class EInvoicing
 		}*/
 
 		if (empty($routing_id)) {
+			return -1;
+		}
+		if ($routing_type == 'thirdparty' && !$this->checkThirdpartyRoutingId($fk_soc, $routing_id)) {
 			return -1;
 		}
 
