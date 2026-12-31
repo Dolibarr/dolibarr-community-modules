@@ -2460,7 +2460,6 @@ class CIIProtocol extends AbstractProtocol
 	/**
 	 * Build a text string from product characteristics (BG-32 BT-160 BT-161).
 	 * CII: ram:ApplicableProductCharacteristic (ram:CharacteristicName + ram:CharacteristicValue)
-	 * UBL: cac:AdditionalItemProperty (cbc:Name + cbc:Value)
 	 *
 	 * @param	array<string,mixed>		$parsedLine		One line as parseInvoiceLines() returns it
 	 * @return	string						Concatenated characteristics text, empty string if none
@@ -2472,16 +2471,19 @@ class CIIProtocol extends AbstractProtocol
 			return '';
 		}
 
-		$parts = array();
+		//$parts = array();
+		$charProductCharacteristics = '';
 		foreach ($chars as $char) {
 			$charDescription = trim((string) ($char['Description'] ?? ''));
 			$charValue = trim((string) ($char['Value'] ?? ''));
-			if (!empty($charDescription) && !empty($charValue)) {
-				$parts[] = $charDescription . ': ' . $charValue;
+			if ($charDescription !== '' && $charValue !== '') {
+				$charValueDescription = dol_escape_htmltag((string) ($charDescription ?? '')) . ': ' . dol_escape_htmltag((string) ($charValue ?? ''));
+				$charProductCharacteristics = dol_concatdesc ($charProductCharacteristics, $charValueDescription);
 			}
 		}
 
-		return implode(' | ', $parts);
+		//return implode(' | ', $parts);
+		return $charProductCharacteristics;
 	}
 
 
