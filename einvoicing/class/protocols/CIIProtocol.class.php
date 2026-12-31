@@ -2549,13 +2549,13 @@ class CIIProtocol extends AbstractProtocol
 
 		if ($description === $name) {
 			// Append product characteristics to the name
-			if (!empty($characteristics)) {
+			if (!empty($characteristics) && getDolGlobalString('EINVOICING_IMPORT_PRODUCT_CHARACTERISTICS')) {
 				return dol_concatdesc($name, $characteristics);
 			}
 			return $name;
 		}
 
-		if (!empty($characteristics)) {
+		if (!empty($characteristics) && getDolGlobalString('EINVOICING_IMPORT_PRODUCT_CHARACTERISTICS')) {
 			$description = dol_concatdesc($description, $characteristics);
 		}
 		return dol_concatdesc($name, $description);
