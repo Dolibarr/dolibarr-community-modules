@@ -323,6 +323,30 @@ trait CommonProtocol
 	}
 
 	/**
+	 * Build the 'EI-' product reference stored for a vendor reference, exactly as Product::create()
+	 * computes $this->ref from the same input (dol_string_nospecial() then dol_sanitizeFileName(),
+	 * both skipped when MAIN_SECURITY_ALLOW_UNSECURED_REF_LABELS is set). The lookup and the two
+	 * creation call sites of _findOrCreateProductFromEinvoiceLine() all build the reference through
+	 * this one helper, so a vendor reference holding a character either transform would touch can no
+	 * longer make the lookup miss the product the creation stored under a different string.
+	 *
+	 * @param	string	$vendorRef	Vendor reference as written on the e-invoice line, empty when absent
+	 * @return	string				The 'EI-' prefixed reference, truncated to the 128 characters a product reference allows
+	 */
+	public static function eiProductRef($vendorRef)
+	{
+		$vendorRef = trim((string) $vendorRef);
+		if ($vendorRef === '') {
+			$vendorRef = uniqid();
+		}
+		if (!getDolGlobalInt('MAIN_SECURITY_ALLOW_UNSECURED_REF_LABELS')) {
+			$vendorRef = dol_sanitizeFileName(dol_string_nospecial($vendorRef));
+		}
+
+		return dol_substr('EI-' . $vendorRef, 0, 128);
+	}
+
+	/**
 	 * Vendor references of one supplier, indexed by their canonical form.
 	 *
 	 * The normalization is done in PHP rather than in SQL, for three reasons: removing every
@@ -1518,12 +1542,12 @@ trait CommonProtocol
 		// Check with EI- prefix for product imported using prodsellerid as internal reference with EI- prefix
 		if (trim((string) ($lineData['prodsellerid'] ?? '')) !== '') {
 			// The reference is sanitized when the product is created (see
-			// _findOrCreateProductFromEinvoiceLine), so the lookup has to apply the same transform.
-			// A vendor reference holding a character forbidden in a file name is stored as
-			// 'EI-A1234_10_42' but was looked up as 'EI-A1234|10|42', so the module could never
-			// find back a product it had created itself.
+			// _findOrCreateProductFromEinvoiceLine), so the lookup has to apply the same transform
+			// (see eiProductRef()). A vendor reference holding a character that transform touches,
+			// a space among them, would otherwise be stored as 'EI-A1234_10_42' but looked up as
+			// 'EI-A1234 10 42', so the module could never find back a product it had created itself.
 			$sql = "SELECT rowid FROM " . MAIN_DB_PREFIX . "product";
-			$sql .= " WHERE ref = '" . $db->escape(dol_substr('EI-' . dol_sanitizeFileName($lineData['prodsellerid']), 0, 128)) . "'";
+			$sql .= " WHERE ref = '" . $db->escape(self::eiProductRef($lineData['prodsellerid'])) . "'";
 			$sql .= " AND entity IN (" . getEntity('product') . ")";
 			$sql .= " LIMIT 1";
 			$resql = $db->query($sql);
@@ -1738,7 +1762,7 @@ trait CommonProtocol
 			$product->type 		= $this->_detectProductTypeFromEinvoiceLine($lineData);
 			// The && was inside the empty(), which warns on an absent key instead of being protected by it.
 			$sellerref = trim((string) ($lineData['prodsellerid'] ?? ''));
-			$product->ref 		= dol_substr('EI-' . dol_sanitizeFileName($sellerref !== '' ? $sellerref : uniqid()), 0, 128);
+			$product->ref 		= self::eiProductRef($sellerref);
 			$product->ref_ext 	= $sellerref;
 			// BT-153 has no maximum length (EN 16931, BR-FR) and product.label holds 255 characters: a longer
 			// name was refused by the database and stopped the whole synchronization. The line keeps it whole.
@@ -1828,7 +1852,7 @@ trait CommonProtocol
 				// reaches the synchronization panel, the call log and the job output.
 				$errorDetails[] = 'Ref: '.dol_escape_htmltag($prodRef);
 
-				$createParams['ref'] = 'EI-' . dol_sanitizeFileName($prodSupplierRef !== '' ? $prodSupplierRef : uniqid());
+				$createParams['ref'] = self::eiProductRef($prodSupplierRef);
 
 				$createParams['ref_ext'] = $prodRef;
 			}

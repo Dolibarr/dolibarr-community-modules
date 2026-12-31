@@ -83,7 +83,6 @@ InvoicePrecheckSuccessful=Vérification préalable du validateur AP réussie.
 InvoicePrecheckFailed=La pré-vérification du validateur AP a échoué.
 EINVOICING_AP_PRECHECK_NOCHECK=Aucune validation
 EINVOICING_ALLOW_REGEN_TRANSMITTED_HELP=Désactivé par défaut. Développement/inspection uniquement : conserve le bouton et l’action « Régénérer la facture électronique » sur une facture transmise afin de permettre la reconstruction du CII/Factur-X et l’inspection du XML. Le renvoi reste désactivé.
-EINVOICING_PRECHECK_DIRECTORY_HELP=Activé par défaut. Sur la fiche de facture, vérifie que le destinataire (son SIREN) possède une adresse de réception active dans l'annuaire des plateformes approuvées. Un destinataire absent de l'annuaire, ou présent mais sans ligne de routage active, ne peut pas recevoir de factures électroniques (l'envoi serait rejeté avec une erreur de routage). Cette recherche est en lecture seule et n'est jamais bloquante. Remarque : l'annuaire de test étant incomplet, les résultats ne sont donnés qu'à titre indicatif en mode test.
 EInvoicingDirectoryCheck=Accessibilité du destinataire (annuaire)
 EInvoicingDirectoryAbsent=Injoignable : le destinataire (SIREN %s) est absent du répertoire des plateformes approuvées
 EInvoicingDirectoryInactive=Injoignable : le destinataire (SIREN %s) figure dans l’annuaire mais ne possède aucune ligne de routage active.

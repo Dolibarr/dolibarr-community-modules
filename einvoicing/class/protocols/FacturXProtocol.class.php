@@ -259,6 +259,13 @@ class FacturXProtocol extends CIIProtocol
 			$subject = (string) pdfExtractMetadata($orig_pdf, 'Subject');
 			$author = (string) pdfExtractMetadata($orig_pdf, 'Author');
 			$creator = (string) pdfExtractMetadata($orig_pdf, 'Creator');
+
+			// A metadata that is missing (a PDF made by LibreOffice has few of them) is not returned empty but as
+			// a text starting with 'ERROR:', that would be written into the properties of the Factur-X.
+			$keywords = (strpos($keywords, 'ERROR:') === 0) ? '' : $keywords;
+			$subject = (strpos($subject, 'ERROR:') === 0) ? '' : $subject;
+			$author = (strpos($author, 'ERROR:') === 0) ? '' : $author;
+			$creator = (strpos($creator, 'ERROR:') === 0) ? '' : $creator;
 		}
 
 		// Below Dolibarr 24 the core declares its own "class FPDF extends TCPDF {}" in
