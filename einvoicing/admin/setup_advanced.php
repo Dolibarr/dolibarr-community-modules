@@ -151,6 +151,13 @@ $item->defaultFieldValue = '0';
 $item->cssClass = 'minwidth500';
 $item->fieldParams['warningifon'] = 1;
 
+// Setup conf to enable or not import product characteristics
+$item = $formSetup->newItem('EINVOICING_IMPORT_PRODUCT_CHARACTERISTICS')->setAsYesNo();
+$item->helpText = $langs->transnoentities('EINVOICING_IMPORT_PRODUCT_CHARACTERISTICS_HELP');
+$item->defaultFieldValue = '0';
+$item->cssClass = 'minwidth500';
+$item->fieldParams['warningifon'] = 1;
+
 // @phpstan-ignore include.fileNotFound
 include DOL_DOCUMENT_ROOT.'/core/actions_setmoduleoptions.inc.php';
 

@@ -1440,3 +1440,5 @@ EInvoicingUntdid4451TRR=Requested tariff
 EInvoicingUntdid4451TXD=Tax declaration
 EInvoicingUntdid4451WHI=Warehouse instruction/information
 EInvoicingUntdid4451ZZZ=Mutually defined
+EINVOICING_IMPORT_PRODUCT_CHARACTERISTICS=Import product characteristics into the description field
+EINVOICING_IMPORT_PRODUCT_CHARACTERISTICS_HELP=Concatenate description and characteristics (item BG-32) into product description of dolibarr field
