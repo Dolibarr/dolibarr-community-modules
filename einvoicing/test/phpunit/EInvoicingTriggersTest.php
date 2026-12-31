@@ -981,6 +981,50 @@ class EInvoicingTriggersTest extends CommonClassTest
 	}
 
 	/**
+	 * Run BILL_MODIFY on a transmitted invoice, as the core fires it.
+	 *
+	 * @param	Facture	$invoice	Invoice, with or without oldcopy
+	 * @return	int					Result of the trigger
+	 */
+	private function runBillModifyTrigger($invoice)
+	{
+		global $db, $user, $langs, $conf;
+
+		$this->setConst('EINVOICING_ALLOW_RESEND_TRANSMITTED', '0');
+		$trigger = new InterfaceEInvoicingTriggers($db);
+
+		return $trigger->runTrigger('BILL_MODIFY', $invoice, $user, $langs, $conf);
+	}
+
+	/**
+	 * CommonObject::update_note() fires BILL_MODIFY without oldcopy: saving a note is accepted (#1390).
+	 *
+	 * @return void
+	 */
+	public function testNoteSavedOnATransmittedInvoiceIsAccepted()
+	{
+		$invoice = $this->serviceInvoice('ie_1390');
+		$invoice->oldcopy = null;
+
+		$this->assertSame(1, $this->runBillModifyTrigger($invoice));
+	}
+
+	/**
+	 * A locked field changed on a transmitted invoice is still refused when the caller set oldcopy.
+	 *
+	 * @return void
+	 */
+	public function testLockedFieldChangedOnATransmittedInvoiceIsStillRefused()
+	{
+		$invoice = $this->serviceInvoice('ie_1390');
+		$invoice->date = dol_mktime(0, 0, 0, 1, 15, 2026);
+		$invoice->oldcopy = dol_clone($invoice);
+		$invoice->date = dol_mktime(0, 0, 0, 1, 16, 2026);
+
+		$this->assertSame(-2, $this->runBillModifyTrigger($invoice));
+	}
+
+	/**
 	 * Fake rowids of an order line and of an invoice line, never reached by the lines of the test base
 	 */
 	const BT132_ORDER_LINE_ID = 990001192;

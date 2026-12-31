@@ -399,7 +399,11 @@ class InterfaceEInvoicingTriggers extends DolibarrTriggers
 				$currentStatusDetails = $einvoicing->fetchLastknownInvoiceStatus($object->id, (string) $object->ref);
 
 				if ($currentStatusDetails['transmitted'] == 1) {	// If invoice already transmitted
-					// If invoice is transmitted, check if any locked field is modified.;
+					// update_note(), set_ref_client()... fire BILL_MODIFY without oldcopy: nothing to compare with.
+					if (!is_object($object->oldcopy)) {
+						return 1;
+					}
+					// If invoice is transmitted, check if any locked field is modified.
 					foreach ($lockedFields as $field) {
 						if ($object->$field != $object->oldcopy->$field) {
 							$this->errors[] = $langs->trans('EinvoicingCantModifyATransmittedInvoice');
