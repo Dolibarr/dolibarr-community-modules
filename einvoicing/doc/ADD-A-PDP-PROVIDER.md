@@ -52,6 +52,7 @@ public function addPDPProviders($parameters, &$object, &$action, $hookmanager)
             'is_enabled'             => 1,
             'prod_account_admin_url' => 'https://mypdp.example.com/signup',
             'test_account_admin_url' => 'https://sandbox.mypdp.example.com/signup',
+            'max_attachment_size'    => 10 * 1024 * 1024,              // bytes, only if your platform publishes it
         ),
     );
 
@@ -61,7 +62,14 @@ public function addPDPProviders($parameters, &$object, &$action, $hookmanager)
 
 Only `class` and `classpath` are mandatory; the other keys fall back to a working default
 (`position` 500, `provider_countries` `array('all')`, `provider_name` the code of the provider,
-`is_enabled` 1, no account url).
+`is_enabled` 1, no account url, `max_attachment_size` 0).
+
+`max_attachment_size` is the largest file, in bytes, your platform accepts as an attachment of the
+e-invoice (BG-24). Set it only when the platform publishes it: with 0 the module warns against the
+100 MB per file of the DGFiP external specifications, the only figure they write (a platform refuses
+above its own limit with `IRR_TAILLE_PJ`). The class can give it instead, in its config
+(`max_attachment_size`) or by overriding `getMaxAttachmentSize()` when the platform returns it by API;
+the constant `EINVOICING_ATTACHMENT_MAX_SIZE` set by the user wins over both.
 
 Rules:
 
@@ -209,6 +217,8 @@ Fill `$helpToGetCredentials` (HTML shown above your block).
   `processIncomingSupplierInvoiceStatus()`, `findSupplierInvoiceByFlowId()`;
 - `addSupplierInvoiceImportEvent()` writes the "imported from" event on the timeline of a supplier
   invoice your `syncFlow()` created;
+- `getMaxAttachmentSize()`, the limit of your platform on an attached file (see `max_attachment_size`
+  above), read by the "E-invoice attachments" tab to warn before sending;
 - `fetchFlowData()`, `fetchFlowXml()`, `resolveFlowProfile()`, `addEvent()`, `generateUuidV4()`.
 
 The XML itself is **not** the business of the provider: it is built by the exchange protocol chosen by
