@@ -2581,8 +2581,8 @@ class CIIProtocol extends AbstractProtocol
 			$charDescription = trim((string) ($char['Description'] ?? ''));
 			$charValue = trim((string) ($char['Value'] ?? ''));
 			if ($charDescription !== '' && $charValue !== '') {
-				$charValueDescription = dol_escape_htmltag((string) ($charDescription ?? '')) . ': ' . dol_escape_htmltag((string) ($charValue ?? ''));
-				$charProductCharacteristics = dol_concatdesc ($charProductCharacteristics, $charValueDescription);
+				$charValueDescription = dol_escape_htmltag((string) $charDescription) . ': ' . dol_escape_htmltag((string) $charValue);
+				$charProductCharacteristics = dol_concatdesc($charProductCharacteristics, $charValueDescription);
 			}
 		}
 
